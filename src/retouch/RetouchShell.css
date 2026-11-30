@@ -66,6 +66,9 @@
 .wfa-retouch canvas.wfa-cloth-preview { cursor: crosshair; touch-action: none; }
 .wfa-cloth-tool > .wfa-retouch-actions > button { flex: 1 1 120px; min-height: 40px; }
 .wfa-cloth-tool > .wfa-retouch-primary { min-height: 40px; }
+.wfa-cloth-sliders { min-inline-size: 0; margin: 0; padding: 4px 10px 7px; border: 1px solid var(--border-color, #42454a); border-radius: 6px; }
+.wfa-cloth-sliders legend { padding-inline: 4px; }
+.wfa-cloth-link { display: flex; align-items: center; gap: 6px; }
 .wfa-cloth-strength { display: grid; gap: 3px; margin-block: 4px 2px; }
 .wfa-cloth-strength span { display: flex; justify-content: space-between; font-weight: 600; }
 .wfa-cloth-strength output { color: #b6cdfc; font-variant-numeric: tabular-nums; }

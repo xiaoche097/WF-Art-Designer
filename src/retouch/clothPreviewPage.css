@@ -52,7 +52,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #a5caff; outline-
 .cloth-result-label { left: auto; right: 9px; }
 .cloth-inspector { min-width: 0; overflow: auto; padding: 16px 14px; border-left: 1px solid #323c50; }
 .cloth-inspector h1 { margin: 0 0 15px; font-size: 17px; }
-.wfa-cloth-sliders { display: grid; gap: 8px; }
+.wfa-cloth-sliders { display: grid; gap: 8px; min-inline-size: 0; margin: 8px 0; padding: 8px 12px 0; border: 1px solid #444b55; border-radius: 6px; }
+.wfa-cloth-sliders legend { padding-inline: 4px; }
+.wfa-cloth-link { display: flex; align-items: center; gap: 6px; }
 .cloth-mask-toggle { display: flex; gap: 6px; align-items: center; margin: 4px 0 10px; }
 .cloth-mask-key { margin: -4px 0 10px; color: #c1d0e9; font-size: 12px; }
 .wfa-cloth-strength { display: grid; gap: 3px; margin-bottom: 12px; }

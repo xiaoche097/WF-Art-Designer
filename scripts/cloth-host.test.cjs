@@ -83,6 +83,54 @@ test("clothing intensity lifts fold shadows without changing alpha or unmasked p
     }
 });
 
+test("independent garment controls isolate tone estimates and brush edits only affect blending", () => {
+    const width = 160, height = 100;
+    const regions = Uint8Array.from({ length: width * height }, (_, p) => p < width * 50 ? 1 : 2);
+    const mask = new Uint8Array(regions.length).fill(255);
+    const rgba = new Uint8Array(regions.length * 4);
+    for (let p = 0; p < regions.length; p++) {
+        const x = p % width;
+        const tone = regions[p] === 1 ? 200 : 120 - (Math.abs(x - 80) <= 2 ? 25 : 0);
+        rgba.set([tone, tone, tone, 255], p * 4);
+    }
+    const bands = buildToneBands(rgba, mask, width, height, regions);
+    const independent = { fine: 0, coarse: 0, lowerFine: 100, lowerCoarse: 0 };
+    const field = combineToneBands(bands, independent, regions);
+    const seam = 49 * width + 80, fold = 70 * width + 79;
+    assert.ok(Math.abs(bands.coarse[seam]) < .001);
+    assert.ok(field[fold] > 0);
+    assert.ok(field.subarray(0, width * 50).every(value => value === 0));
+    const before = renderTone(rgba, width, height, field, width, height, mask, 100);
+    mask[fold] = 0;
+    const after = renderTone(rgba, width, height, field, width, height, mask, 100);
+    assert.ok(before[fold * 4] > after[fold * 4]);
+    assert.deepEqual(after.slice((fold + 1) * 4), before.slice((fold + 1) * 4));
+    assert.deepEqual(after.slice(0, fold * 4), before.slice(0, fold * 4));
+    assert.equal(after[fold * 4], rgba[fold * 4]);
+});
+
+test("wrinkle correction separates print contrast from same-color shading", () => {
+    const width = 320, height = 128;
+    const mask = new Uint8Array(width * height).fill(255);
+    const rgba = new Uint8Array(mask.length * 4);
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            const material = y < 64 ? (Math.floor(x / 12) % 2 ? 45 : 195) : 195;
+            const shadow = y < 64 ? 0 : 30 * Math.exp(-((x - 160) ** 2) / 100);
+            const value = Math.round(material - shadow) + (y < 64 ? 0 : 4 * (y % 2));
+            rgba.set([value, value, value, 255], p * 4);
+        }
+    }
+    const regions = Uint8Array.from(mask, (_, p) => p < width * 64 ? 1 : 2);
+    const bands = buildToneBands(rgba, mask, width, height, regions);
+    const field = combineToneBands(bands, { fine: 100, coarse: 100 }, regions);
+    const result = renderTone(rgba, width, height, field, width, height, mask, 100);
+    assert.deepEqual(result.subarray(0, 64 * width * 4), rgba.subarray(0, 64 * width * 4));
+    const crease = (100 * width + 160) * 4;
+    assert.ok(result[crease] > rgba[crease] + 1, "the same-color crease should lighten");
+    assert.ok(result[crease + 4 * width] - result[crease] >= 3, "weave contrast should remain visible");
+});
+
 test("P0 compositor preserves source alpha, hidden RGB and all unmasked bytes", () => {
     const original = Uint8Array.of(1, 2, 3, 255, 10, 20, 30, 117, 70, 80, 90, 0, 9, 8, 7, 250);
     const candidate = Uint8Array.of(201, 202, 203, 200, 110, 120, 130, 255, 170, 180, 190, 255, 199, 198, 197, 1);
@@ -233,6 +281,14 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
         p % 8 >= 2 && p % 8 <= 5 && p >= 16 && p < 48 ? 1 : 0)).toString("base64");
     const scope = host.registerScope({ id: scoped.id, mask: proposed, regions: targetLabels });
     assert.equal(Buffer.from(scope.clothing, "base64").filter(Boolean).length, 4);
+    const splitSettings = { fine: 0, coarse: 0, lowerFine: 80, lowerCoarse: 20 };
+    const editedMask = Buffer.from(scope.clothing, "base64");
+    editedMask[3 * 8 + 3] = 0;
+    const splitPreview = host.getPreview({ id: scoped.id, mask: editedMask.toString("base64"), scope: "clothing", settings: splitSettings });
+    assert.deepEqual(splitPreview.settings, { upper: 100, lower: 100, ...splitSettings });
+    assert.equal(splitPreview.analysisMask, scope.clothing);
+    assert.equal(splitPreview.mask, editedMask.toString("base64"));
+    assert.throws(() => host.validateSettings({ ...splitSettings, lowerCoarse: 101 }), /强度/);
     const generated = Buffer.alloc(64 * 4, 255).toString("base64");
     await host.apply({ id: scoped.id, mask: proposed, generated, scope: "clothing", settings });
     for (let p = 0; p < 64; p++) {

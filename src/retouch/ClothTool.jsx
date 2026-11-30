@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../bridge/uxpBridge.js";
 import { buildToneBands, combineToneBands, renderTone } from "../../plugin/host/retouch/clothTone.js";
 import { findClothes } from "./clothMask.js";
-import { ClothSliders, DEFAULT_CLOTH_SETTINGS, getClothParts } from "./ClothSliders.jsx";
+import { ClothSliders, DEFAULT_CLOTH_SETTINGS, getClothParts, hasClothEffect } from "./ClothSliders.jsx";
 import { ClothFinishing } from "./ClothFinishing.jsx";
 
 const decode = value => Uint8ClampedArray.from(atob(value), char => char.charCodeAt(0));
@@ -61,6 +61,7 @@ export function ClothTool({ connected }) {
     const [showMask, setShowMask] = useState(false);
     const [applied, setApplied] = useState(false);
     const [brush, setBrush] = useState(null);
+    const [brushSize, setBrushSize] = useState(36);
     const [past, setPast] = useState([]);
     const [future, setFuture] = useState([]);
     const [draft, setDraft] = useState(null);
@@ -69,15 +70,16 @@ export function ClothTool({ connected }) {
 
     const mask = draft || edit?.mask;
     const parts = useMemo(() => getClothParts(edit?.mask, edit?.regions), [edit]);
-    const bands = useMemo(() => source && edit
-        ? buildToneBands(source.frame.pixels, edit.mask, source.frame.width, source.frame.height)
-        : null, [source, edit]);
+    const bands = useMemo(() => source?.approvedClothing
+        ? buildToneBands(source.frame.pixels, source.approvedClothing, source.frame.width, source.frame.height, source.regions)
+        : null, [source]);
+    const field = useMemo(() => bands && combineToneBands(bands, settings, source.regions), [bands, settings, source]);
     const pixels = useMemo(() => {
         if (!source) return null;
         const { pixels, width, height } = source.frame;
-        return !bands || (!settings.fine && !settings.coarse) || showOriginal ? pixels
-            : renderTone(pixels, width, height, combineToneBands(bands, settings, edit.regions), width, height, mask, 100);
-    }, [source, bands, edit, mask, settings, showOriginal]);
+        return !field || !mask || showOriginal ? pixels
+            : renderTone(pixels, width, height, field, width, height, mask, 100);
+    }, [source, field, mask, showOriginal]);
 
     function notify(text, error = false) {
         setNotice(text ? { text, error } : null);
@@ -186,12 +188,13 @@ export function ClothTool({ connected }) {
     function paint(event) {
         const point = pointFromEvent(event);
         const current = stroke.current;
-        const steps = Math.max(1, Math.ceil(Math.hypot(point.x - current.last.x, point.y - current.last.y) / 6));
+        const radius = brushSize / 2;
+        const steps = Math.max(1, Math.ceil(Math.hypot(point.x - current.last.x, point.y - current.last.y) / (radius / 3)));
         for (let s = 1; s <= steps; s++) {
             brushAt(current.mask, source, {
                 x: Math.round(current.last.x + (point.x - current.last.x) * s / steps),
                 y: Math.round(current.last.y + (point.y - current.last.y) * s / steps),
-            }, 18, brush === "add");
+            }, radius, brush === "add");
         }
         current.last = point;
         setDraft(new Uint8ClampedArray(current.mask));
@@ -240,8 +243,7 @@ export function ClothTool({ connected }) {
     }
 
     const blocked = !edit || busy || applied || Boolean(draft);
-    const canWrite = (settings.fine || settings.coarse) &&
-        ((parts.upper || parts.dress) && settings.upper || parts.lower && settings.lower);
+    const canWrite = hasClothEffect(settings, parts);
 
     return <section className="wfa-retouch-card wfa-cloth-tool" aria-busy={busy}>
         <div className="wfa-retouch-heading">
@@ -256,8 +258,8 @@ export function ClothTool({ connected }) {
         </div>
         {source && <>
             <ClothSliders settings={settings} parts={parts} disabled={!edit || busy || applied}
-                onChange={(key, value) => {
-                    setSettings(current => current[key] === value ? current : { ...current, [key]: value });
+                onChange={next => {
+                    setSettings(next);
                     setShowOriginal(false);
                 }} />
             <div className="wfa-retouch-actions">
@@ -271,8 +273,21 @@ export function ClothTool({ connected }) {
                 {edit && <button type="button" aria-pressed={showMask} onClick={() => setShowMask(value => !value)}>
                     {showMask ? "隐藏衣物范围" : "查看衣物范围"}
                 </button>}
+                {!applied && edit && <button type="button" disabled={busy || Boolean(draft)} aria-pressed={brush === "erase"}
+                    onClick={() => { setBrush(brush === "erase" ? null : "erase"); setShowOriginal(false); }}>
+                    擦回原图
+                </button>}
+                {brush && !applied && <button type="button" disabled={busy || Boolean(draft)} onClick={() => setBrush(null)}>结束画笔</button>}
             </div>
-            <Preview frame={source.frame} pixels={pixels} overlay={(showMask || brush) && mask}
+            {!applied && (brush || past.length > 0 || future.length > 0) && <div className="wfa-retouch-actions">
+                {brush && <label className="wfa-cloth-strength">画笔大小 <output>{brushSize} px</output>
+                    <input type="range" min="8" max="120" step="2" value={brushSize} disabled={busy || Boolean(draft)}
+                        onChange={event => setBrushSize(Number(event.currentTarget.value))} />
+                </label>}
+                <button type="button" disabled={busy || Boolean(draft) || !past.length} onClick={undo}>撤销</button>
+                <button type="button" disabled={busy || Boolean(draft) || !future.length} onClick={redo}>重做</button>
+            </div>}
+            <Preview frame={source.frame} pixels={pixels} overlay={showMask && mask}
                 interactive={Boolean(brush && !applied)} handlers={handlers} />
             {!!source.approvedClothing && <ClothFinishing key={source.id} source={source} mask={edit?.mask}
                 disabled={busy || applied} onWrite={(candidate, area, scope) =>
@@ -300,9 +315,6 @@ export function ClothTool({ connected }) {
                 </div>
                 <div className="wfa-retouch-actions">
                     <button type="button" disabled={busy || !source.approvedClothing} aria-pressed={brush === "add"} onClick={() => setBrush(brush === "add" ? null : "add")}>恢复画笔</button>
-                    <button type="button" disabled={busy || !edit} aria-pressed={brush === "erase"} onClick={() => setBrush(brush === "erase" ? null : "erase")}>擦除画笔</button>
-                    <button type="button" disabled={busy || !past.length} onClick={undo}>撤销</button>
-                    <button type="button" disabled={busy || !future.length} onClick={redo}>重做</button>
                 </div>
             </details>}
         </>}

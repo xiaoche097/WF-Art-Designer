@@ -49,57 +49,109 @@ function buildToneField(rgba, mask, width, height) {
     return result;
 }
 
-function buildToneBands(rgba, mask, width, height) {
+function isLower(region) {
+    return region === 2 || region === 5;
+}
+
+function buildToneBands(rgba, mask, width, height, regions) {
     const brightness = new Float32Array(mask.length);
-    const weights = new Float32Array(mask.length);
-    for (let p = 0; p < mask.length; p++) {
-        if (rgba[p * 4 + 3] !== 255) continue;
-        weights[p] = mask[p] / 255;
-        brightness[p] = weights[p] * (rgba[p * 4] * .2126 + rgba[p * 4 + 1] * .7152 + rgba[p * 4 + 2] * .0722);
-    }
+    const horizontal = new Float32Array(mask.length);
+    const vertical = new Float32Array(mask.length);
+    const hardEdges = new Float32Array(mask.length);
     const edge = Math.max(width, height);
-    const narrow = Math.max(1, Math.round(edge * .003));
-    const middle = Math.max(narrow + 1, Math.round(edge * .014));
-    const wide = Math.max(middle + 1, Math.round(edge * .052));
-    const scales = [narrow, middle, wide];
-    const values = scales.map(radius => boxBlur(brightness, width, height, radius));
-    const support = scales.map(radius => boxBlur(weights, width, height, radius));
-    const [s0, s1, s2] = support;
-    const fine = new Float32Array(mask.length);
-    const coarse = new Float32Array(mask.length);
+    for (let p = 0; p < mask.length; p++) {
+        if (mask[p] && rgba[p * 4 + 3] === 255) brightness[p] = luminance(rgba, p * 4);
+    }
+
     for (let y = 0, p = 0; y < height; y++) {
         for (let x = 0; x < width; x++, p++) {
-            if (!weights[p] || s0[p] < .14 || s1[p] < .14 || s2[p] < .14) continue;
-            // Preserve chromatic boundaries such as print, trim and color blocks.
-            const center = p * 4;
-            const horizontal = (x < width - 1 ? p + 1 : p) * 4;
-            const vertical = (y < height - 1 ? p + width : p) * 4;
-            const redGreen = rgba[center] - rgba[center + 1];
-            const blueGreen = rgba[center + 2] - rgba[center + 1];
-            const chroma = Math.max(
-                Math.abs(redGreen - rgba[horizontal] + rgba[horizontal + 1]),
-                Math.abs(blueGreen - rgba[horizontal + 2] + rgba[horizontal + 1]),
-                Math.abs(redGreen - rgba[vertical] + rgba[vertical + 1]),
-                Math.abs(blueGreen - rgba[vertical + 2] + rgba[vertical + 1]));
-            const protect = Math.max(0, 1 - Math.max(0, chroma - 5) / 25);
-            const a = values[0][p] / support[0][p];
-            const b = values[1][p] / support[1][p];
-            const c = values[2][p] / support[2][p];
-            fine[p] = protect * Math.max(-23, Math.min(23, (b - a) * 1.05));
-            coarse[p] = protect * Math.max(-36, Math.min(36, (c - b) * 1.35));
+            if (!mask[p] || rgba[p * 4 + 3] !== 255) continue;
+            if (x > 0) horizontal[p] = toneAffinity(p, p - 1, rgba, mask, brightness, regions, hardEdges);
+            if (y > 0) vertical[p] = toneAffinity(p, p - width, rgba, mask, brightness, regions, hardEdges);
         }
     }
+
+    // Repeated hard transitions usually come from stripes or print. Restrict both
+    // cross-edge smoothing and correction strength in those neighborhoods.
+    const edgeDensity = boxBlur(hardEdges, width, height, Math.max(3, Math.round(edge * .027)));
+    for (let p = 0; p < mask.length; p++) {
+        const exponent = 1 + Math.min(3, edgeDensity[p] * 24);
+        if (horizontal[p] > 0 && horizontal[p] < 1) horizontal[p] **= exponent;
+        if (vertical[p] > 0 && vertical[p] < 1) vertical[p] **= exponent;
+    }
+    const texture = smoothTone(brightness, width, height, horizontal, vertical, Math.max(1, edge * .0015));
+    const detail = smoothTone(brightness, width, height, horizontal, vertical, Math.max(2, edge * .006));
+    const broad = smoothTone(brightness, width, height, horizontal, vertical, Math.max(4, edge * .025));
+    const fine = new Float32Array(mask.length);
+    const coarse = new Float32Array(mask.length);
+    for (let p = 0; p < mask.length; p++) {
+        if (!mask[p] || rgba[p * 4 + 3] !== 255) continue;
+        const fabricWeight = 1 - Math.min(.78, edgeDensity[p] * 8);
+        const narrowFold = detail[p] - texture[p];
+        const broadFold = broad[p] - detail[p];
+        // Lift the crease shadow more than its companion highlight.
+        fine[p] = fabricWeight * Math.max(-13, Math.min(24, narrowFold * (narrowFold < 0 ? .4 : .7)));
+        coarse[p] = fabricWeight * Math.max(-14, Math.min(26, broadFold * (broadFold < 0 ? .22 : .4)));
+    }
     return { fine, coarse };
+}
+
+function toneAffinity(p, q, rgba, mask, brightness, regions, hardEdges) {
+    const i = p * 4, j = q * 4;
+    if (!mask[q] || rgba[j + 3] !== 255 || isLower(regions?.[p]) !== isLower(regions?.[q])) return 0;
+    const light = Math.abs(brightness[p] - brightness[q]);
+    const chroma = Math.max(Math.abs((rgba[i] - rgba[i + 1]) - (rgba[j] - rgba[j + 1])),
+        Math.abs((rgba[i + 2] - rgba[i + 1]) - (rgba[j + 2] - rgba[j + 1])));
+    if (light >= 33 || chroma >= 24) hardEdges[p] = hardEdges[q] = 1;
+    if (light >= 65 || chroma >= 36) return 0;
+    return Math.exp(-Math.max(0, light - 4) / 14 - Math.max(0, chroma - 3) / 10);
+}
+
+function smoothTone(values, width, height, horizontal, vertical, scale) {
+    const tone = new Float32Array(values);
+    // Separable recursive filtering inspired by Gastal and Oliveira's domain transform.
+    for (const spatialScale of [scale * .78, scale * .39]) {
+        const decay = Math.exp(-Math.SQRT2 / spatialScale);
+        for (let row = 0; row < tone.length; row += width) {
+            const end = row + width - 1;
+            for (let p = row + 1; p <= end; p++) {
+                tone[p] += decay * horizontal[p] * (tone[p - 1] - tone[p]);
+            }
+            for (let p = end - 1; p >= row; p--) {
+                tone[p] += decay * horizontal[p + 1] * (tone[p + 1] - tone[p]);
+            }
+        }
+        for (let p = width; p < tone.length; p++) {
+            tone[p] += decay * vertical[p] * (tone[p - width] - tone[p]);
+        }
+        for (let p = (height - 1) * width - 1; p >= 0; p--) {
+            tone[p] += decay * vertical[p + width] * (tone[p + width] - tone[p]);
+        }
+    }
+    return tone;
+}
+
+function luminance(rgba, i) {
+    return rgba[i] * .2126 + rgba[i + 1] * .7152 + rgba[i + 2] * .0722;
+}
+
+function hasToneEffect(settings, lower) {
+    return lower ? Boolean((settings.lower ?? 100) && ((settings.lowerFine ?? settings.fine) || (settings.lowerCoarse ?? settings.coarse)))
+        : Boolean((settings.upper ?? 100) && (settings.fine || settings.coarse));
 }
 
 function combineToneBands(bands, settings, regions) {
     const result = new Float32Array(bands.fine.length);
     const upper = (settings.upper ?? 100) / 100;
     const lower = (settings.lower ?? 100) / 100;
+    const lowerFine = settings.lowerFine ?? settings.fine;
+    const lowerCoarse = settings.lowerCoarse ?? settings.coarse;
     for (let p = 0; p < result.length; p++) {
-        const region = regions?.[p];
-        const amount = region === 2 || region === 5 ? lower : upper;
-        result[p] = amount * Math.max(-48, Math.min(48, (bands.fine[p] * settings.fine + bands.coarse[p] * settings.coarse) / 100));
+        const bottom = isLower(regions?.[p]);
+        const fine = bottom ? lowerFine : settings.fine;
+        const coarse = bottom ? lowerCoarse : settings.coarse;
+        result[p] = (bottom ? lower : upper) *
+            Math.max(-48, Math.min(48, (bands.fine[p] * fine + bands.coarse[p] * coarse) / 100));
     }
     return result;
 }
@@ -134,4 +186,4 @@ function renderTone(rgba, width, height, field, fieldWidth, fieldHeight, mask, s
     return output;
 }
 
-module.exports = { buildToneField, buildToneBands, combineToneBands, renderTone };
+module.exports = { buildToneField, buildToneBands, combineToneBands, renderTone, hasToneEffect, isLower };

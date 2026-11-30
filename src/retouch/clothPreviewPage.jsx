@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import { buildToneBands, combineToneBands, renderTone } from "../../plugin/host/retouch/clothTone.js";
-import { ClothSliders, getClothParts } from "./ClothSliders.jsx";
+import { ClothSliders, getClothParts, hasClothEffect } from "./ClothSliders.jsx";
 import "./clothPreviewPage.css";
 
 const decode = value => {
@@ -17,7 +17,7 @@ function draw(canvas, pixels, width, height) {
 }
 
 function Workspace({ frame }) {
-    const { pixels, mask, width, height, regions, nonce } = frame;
+    const { pixels, mask, analysisMask, width, height, regions, nonce } = frame;
     const send = message => window.uxpHost?.postMessage({ ...message, nonce });
     const [settings, setSettings] = useState(frame.settings);
     const [mode, setMode] = useState("split");
@@ -28,7 +28,9 @@ function Workspace({ frame }) {
     const original = useRef(null);
     const result = useRef(null);
     const maskCanvas = useRef(null);
-    const bands = useMemo(() => buildToneBands(pixels, mask, width, height), [pixels, mask, width, height]);
+    const isolateRegions = frame.isolateRegions || settings.lowerFine !== undefined;
+    const bands = useMemo(() => buildToneBands(pixels, analysisMask, width, height, isolateRegions ? regions : null),
+        [pixels, analysisMask, width, height, regions, isolateRegions]);
     const parts = useMemo(() => getClothParts(mask, regions), [mask, regions]);
 
     useLayoutEffect(() => draw(original.current, pixels, width, height), [pixels, width, height]);
@@ -90,8 +92,7 @@ function Workspace({ frame }) {
         </div>
         <aside className="cloth-inspector">
             <h1>衣物调整</h1>
-            <ClothSliders settings={settings} parts={parts} onChange={(key, value) =>
-                setSettings(current => current[key] === value ? current : { ...current, [key]: value })} />
+            <ClothSliders settings={settings} parts={parts} onChange={setSettings} />
             <label className="cloth-mask-toggle"><input type="checkbox" checked={showMask}
                 onChange={event => setShowMask(event.target.checked)} />查看衣物识别区域</label>
             {showMask && <p className="cloth-mask-key">蓝色为上装或连衣裙，橙色为下装。</p>}
@@ -101,15 +102,17 @@ function Workspace({ frame }) {
                     onInput={event => setSplit(Number(event.currentTarget.value))}
                     onChange={event => setSplit(Number(event.currentTarget.value))} />
             </label>}
-            <button type="button" onClick={() => setSettings({ upper: 100, lower: 100, fine: 0, coarse: 0 })}>重置调整</button>
+            <button type="button" onClick={() => setSettings({
+                ...settings, fine: 0, coarse: 0,
+                ...(settings.lowerFine === undefined ? {} : { lowerFine: 0, lowerCoarse: 0 }),
+            })}>重置调整</button>
             {error && <p role="alert">{error}</p>}
         </aside>
         <footer className="cloth-footer">
             <span>预览 ${width} × ${height} · 写入原图尺寸 ${frame.originalWidth} × ${frame.originalHeight}</span>
             <div>
                 <button type="button" onClick={() => send({ type: "clothPreview.cancel" })}>取消</button>
-                <button type="button" className="cloth-confirm" disabled={(!settings.fine && !settings.coarse) ||
-                    !((parts.upper || parts.dress) && settings.upper || parts.lower && settings.lower)}
+                <button type="button" className="cloth-confirm" disabled={!hasClothEffect(settings, parts)}
                     onClick={() => send({ type: "clothPreview.confirm", settings })}>应用到 Photoshop</button>
             </div>
         </footer>
@@ -119,7 +122,9 @@ function Workspace({ frame }) {
 const root = document.getElementById("cloth-preview-root");
 try {
     const payload = JSON.parse(document.getElementById("cloth-data").textContent);
-    ReactDOM.render(<Workspace frame={{ ...payload, pixels: decode(payload.rgba), mask: decode(payload.mask),
+    const mask = decode(payload.mask);
+    ReactDOM.render(<Workspace frame={{ ...payload, pixels: decode(payload.rgba), mask,
+        analysisMask: payload.analysisMask ? decode(payload.analysisMask) : mask,
         regions: payload.regions ? decode(payload.regions) : null }} />, root);
 } catch (error) {
     root.textContent = "无法加载大图。请关闭窗口，在插件面板查看预览或生成图层。";

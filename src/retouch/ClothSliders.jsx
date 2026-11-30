@@ -1,4 +1,5 @@
 import React from "react";
+import { hasToneEffect, isLower } from "../../plugin/host/retouch/clothTone.js";
 
 export const DEFAULT_CLOTH_SETTINGS = { upper: 100, lower: 100, fine: 45, coarse: 55 };
 
@@ -7,26 +8,50 @@ export function getClothParts(mask, regions) {
     if (!mask) return parts;
     for (let index = 0; index < mask.length; index++) {
         if (!mask[index]) continue;
-        if (regions?.[index] === 2 || regions?.[index] === 5) parts.lower = true;
+        if (isLower(regions?.[index])) parts.lower = true;
         else if (regions?.[index] === 3) parts.dress = true;
         else parts.upper = true;
     }
     return parts;
 }
 
+export function hasClothEffect(settings, parts) {
+    return ((parts.upper || parts.dress) && hasToneEffect(settings, false)) ||
+        (parts.lower && hasToneEffect(settings, true));
+}
+
 export function ClothSliders({ settings, onChange, disabled, parts }) {
-    return <div className="wfa-cloth-sliders">
-        {[
-            ["upper", parts.dress && !parts.upper ? "连衣裙" : "上装", parts.upper || parts.dress],
-            ["lower", "下装", parts.lower],
-            ["fine", "淡化细褶", true], ["coarse", "淡化粗褶", true],
-        ].map(([key, label, available]) => {
-            const update = event => onChange(key, Number(event.currentTarget.value));
-            return <label key={key} className="wfa-cloth-strength">
-                <span>{label} <output>{available ? `${settings[key]}%` : "未识别"}</output></span>
-                <input aria-label={label} type="range" min="0" max="100" step="1" value={settings[key]}
-                    disabled={disabled || !available} onInput={update} onChange={update} />
-            </label>;
-        })}
-    </div>;
+    const { lowerFine, lowerCoarse, ...shared } = settings;
+    const separate = lowerFine !== undefined;
+    const topLabel = parts.dress && !parts.upper ? "连衣裙" : parts.dress ? "上装与连衣裙" : "上装";
+    const top = parts.upper || parts.dress;
+    const groups = [];
+    if (!separate || top || !parts.lower) groups.push([separate ? topLabel : "淡化褶皱", "upper", "fine", "coarse"]);
+    if (separate && parts.lower) groups.push(["下装", "lower", "lowerFine", "lowerCoarse"]);
+
+    return <>
+        {top && parts.lower && <label className="wfa-cloth-link">
+            <input type="checkbox" checked={!separate} disabled={disabled} onChange={event => {
+                if (event.currentTarget.checked) {
+                    const amount = Math.max(shared.upper, shared.lower);
+                    onChange({ ...shared, upper: amount, lower: amount });
+                } else {
+                    onChange({ ...shared, lowerFine: shared.fine, lowerCoarse: shared.coarse });
+                }
+            }} />
+            上下装联动
+        </label>}
+        {groups.map(([label, strength, fine, coarse]) => <fieldset key={label} className="wfa-cloth-sliders" disabled={disabled}>
+            <legend>{label}</legend>
+            {[[strength, "强度"], [fine, "细褶"], [coarse, "粗褶"]].map(([key, name]) => <label key={key} className="wfa-cloth-strength">
+                <span>{name} <output>{settings[key]}%</output></span>
+                <input aria-label={`${label} ${name}`} type="range" min="0" max="100" step="1" value={settings[key]}
+                    onChange={event => {
+                        const value = Number(event.currentTarget.value);
+                        onChange(!separate && key === strength ? { ...settings, upper: value, lower: value }
+                            : { ...settings, [key]: value });
+                    }} />
+            </label>)}
+        </fieldset>)}
+    </>;
 }
