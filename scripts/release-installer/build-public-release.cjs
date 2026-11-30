@@ -278,7 +278,7 @@ function buildInstaller({ stageDir, releaseDir, version, installer }) {
         fs.rmSync(innoScript, { force: true });
         return false;
     }
-    buildLauncher(releaseDir, path.join(stageDir, "icons", "icon.ico"));
+    buildLauncher(releaseDir, path.join(stageDir, "icons", "icon.ico"), version);
     run(iscc, [innoScript], { cwd: releaseDir });
     if (!fs.existsSync(installer)) throw new Error("Inno Setup did not create installer");
     fs.rmSync(innoScript, { force: true });

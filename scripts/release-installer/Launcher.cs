@@ -5,8 +5,14 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -15,6 +21,9 @@ internal sealed class Launcher : Form
 {
     const string PluginId = "WfArtAssistant";
     const string MarkerName = "launcher-panel-ready.txt";
+    const string ReleaseRoot = "https://github.com/xiaoche097/WF-Art-Designer/releases/download/";
+    static readonly string LauncherVersion = ((AssemblyInformationalVersionAttribute)
+        Attribute.GetCustomAttribute(Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly string SystemUxp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Adobe", "UXP");
     static readonly string UserUxp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Adobe", "UXP");
@@ -22,7 +31,9 @@ internal sealed class Launcher : Form
     readonly Label photoshop = new Label();
     readonly Label panel = new Label();
     readonly Button open = new Button();
+    readonly Button repair = new Button();
     readonly Timer timer = new Timer();
+    bool repairing;
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
@@ -49,8 +60,8 @@ internal sealed class Launcher : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         Font = new Font("Microsoft YaHei UI", 10);
-        ClientSize = new Size(450, 235);
-        MinimumSize = new Size(430, 270);
+        ClientSize = new Size(530, 250);
+        MinimumSize = new Size(500, 290);
         BackColor = Color.FromArgb(245, 248, 255);
         ForeColor = Color.FromArgb(25, 38, 73);
 
@@ -74,7 +85,13 @@ internal sealed class Launcher : Form
         open.ForeColor = Color.White;
         open.FlatStyle = FlatStyle.Flat;
         open.Click += delegate { OpenPhotoshop(); };
-        layout.Controls.Add(open, 0, 5);
+        repair.AutoSize = true;
+        repair.MinimumSize = new Size(145, 36);
+        repair.Click += async delegate { await RepairPluginAsync(); };
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        actions.Controls.Add(open);
+        actions.Controls.Add(repair);
+        layout.Controls.Add(actions, 0, 5);
         Controls.Add(layout);
         AcceptButton = open;
         timer.Interval = 1500;
@@ -88,18 +105,54 @@ internal sealed class Launcher : Form
     {
         public string Version { get; set; }
         public bool Registered { get; set; }
+        public string PluginState { get; set; }
+        public string SystemVersion { get; set; }
+        public string UserVersion { get; set; }
         public bool PhotoshopRunning { get; set; }
         public bool PanelOpened { get; set; }
         public string PhotoshopPath { get; set; }
+        public string PhotoshopVersion { get; set; }
+        public string MinimumPhotoshopVersion { get; set; }
+        public bool? PhotoshopCompatible { get; set; }
         public string LoadedVersion { get; set; }
+        public string RepairVersion { get; set; }
     }
 
-    static string ReadVersion(string root)
+    sealed class Installation
     {
-        var plugin = Path.Combine(root, "Plugins", "External", PluginId);
-        if (!File.Exists(Path.Combine(plugin, "app.js")) || !File.Exists(Path.Combine(plugin, "host.js"))) return "";
-        var manifest = ReadJson(Path.Combine(plugin, "manifest.json"));
-        return TextValue(manifest, "id") == PluginId ? TextValue(manifest, "version") : "";
+        public bool Present;
+        public Version Version;
+        public Version MinimumPhotoshop;
+        public bool Enabled;
+    }
+
+    static Installation ReadInstallation(string root, string prefix)
+    {
+        var folder = Path.Combine(root, "Plugins", "External", PluginId);
+        var install = new Installation { Present = Directory.Exists(folder) };
+        if (!install.Present) return install;
+
+        var manifest = ReadJson(Path.Combine(folder, "manifest.json"));
+        object host;
+        Version version;
+        Version minimum;
+        if (TextValue(manifest, "id") != PluginId || !manifest.TryGetValue("host", out host) ||
+            TextValue(host as IDictionary<string, object>, "app") != "PS" ||
+            !Version.TryParse(TextValue(host as IDictionary<string, object>, "minVersion"), out minimum) ||
+            !Version.TryParse(TextValue(manifest, "version"), out version)) return install;
+
+        try
+        {
+            string[] startupFiles = { "index.html", "app.html", "app.js", "host.js" };
+            if (startupFiles.Any(name => new FileInfo(Path.Combine(folder, name)).Length == 0)) return install;
+        }
+        catch (IOException) { return install; }
+        catch (UnauthorizedAccessException) { return install; }
+
+        install.Version = version;
+        install.MinimumPhotoshop = minimum;
+        install.Enabled = IsRegistered(root, version.ToString(), prefix);
+        return install;
     }
 
     static IDictionary<string, object> ReadJson(string path)
@@ -177,34 +230,173 @@ internal sealed class Launcher : Form
 
     static Status ReadStatus()
     {
-        var systemVersion = ReadVersion(SystemUxp);
-        var userVersion = ReadVersion(UserUxp);
+        var system = ReadInstallation(SystemUxp, "$systemPlugins");
+        var user = ReadInstallation(UserUxp, "$localPlugins");
+        var selected = system.Enabled ? system : user.Enabled ? user : system.Version != null ? system : user;
         var status = new Status {
-            Version = systemVersion == "" ? userVersion : systemVersion,
-            Registered = (systemVersion != "" && IsRegistered(SystemUxp, systemVersion, "$systemPlugins")) ||
-                (systemVersion == "" && userVersion != "" && IsRegistered(UserUxp, userVersion, "$localPlugins")),
-            PhotoshopPath = FindPhotoshop(), LoadedVersion = "",
+            Version = Convert.ToString(selected.Version),
+            Registered = selected.Enabled,
+            PluginState = system.Enabled && user.Enabled && system.Version != user.Version ? "version-conflict" :
+                selected.Enabled ? "registered" : selected.Version != null ? "not-registered" :
+                system.Present || user.Present ? "incomplete" : "missing",
+            SystemVersion = Convert.ToString(system.Version),
+            UserVersion = Convert.ToString(user.Version),
+            MinimumPhotoshopVersion = Convert.ToString(selected.MinimumPhotoshop),
+            PhotoshopPath = "",
+            PhotoshopVersion = "",
+            LoadedVersion = "",
+            RepairVersion = LauncherVersion,
         };
+        Version hostVersion = null;
         using (var process = FindPhotoshopProcess())
         {
-            if (process == null) return status;
-            status.PhotoshopRunning = true;
-            try { status.LoadedVersion = ReadPanelVersion(process); }
+            status.PhotoshopRunning = process != null;
+            try
+            {
+                status.PhotoshopPath = process == null ? FindPhotoshop() : process.MainModule.FileName;
+                hostVersion = ReadPhotoshopVersion(status.PhotoshopPath);
+                if (process != null) status.LoadedVersion = ReadPanelVersion(process);
+            }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             status.PanelOpened = status.LoadedVersion.Length > 0;
         }
+        status.PhotoshopVersion = Convert.ToString(hostVersion);
+        if (hostVersion != null && selected.MinimumPhotoshop != null)
+            status.PhotoshopCompatible = hostVersion >= selected.MinimumPhotoshop;
         return status;
+    }
+
+    static Version ReadPhotoshopVersion(string path)
+    {
+        if (path == "") return null;
+        var info = FileVersionInfo.GetVersionInfo(path);
+        return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
+    }
+
+    static string DescribeInstallation(Status status)
+    {
+        switch (status.PluginState)
+        {
+            case "registered": return "已安装并启用 v" + status.Version;
+            case "not-registered": return "已有安装文件 v" + status.Version + "，UXP 登记未启用";
+            case "version-conflict": return "系统版 v" + status.SystemVersion + " 与用户版 v" + status.UserVersion + " 同时启用";
+            case "incomplete": return "安装文件缺失或无法读取";
+            default: return "未安装";
+        }
     }
 
     void RefreshStatus()
     {
         var status = ReadStatus();
-        installed.Text = status.Version == "" ? "插件：未找到安装文件" : "插件：v" + status.Version + (status.Registered ? " · 已登记" : " · 登记未确认");
+        installed.Text = "插件：" + DescribeInstallation(status);
         photoshop.Text = "Photoshop：" + (status.PhotoshopRunning ? "运行中" : status.PhotoshopPath == "" ? "未找到安装" : "未运行");
-        panel.Text = "本次 Photoshop 会话：" + (status.PanelOpened ? "已打开插件面板 v" + status.LoadedVersion : "尚未确认打开插件面板");
+        if (status.PhotoshopVersion != "") photoshop.Text += " · v" + status.PhotoshopVersion;
+        if (status.PhotoshopCompatible == false) photoshop.Text += " · 需要 v" + status.MinimumPhotoshopVersion + " 或更高版本";
+        panel.Text = "插件面板：" + (!status.PhotoshopRunning ? "等待 Photoshop 启动" :
+            !status.PanelOpened ? "本次会话尚未确认加载" : "本次会话已成功加载 v" + status.LoadedVersion +
+            (status.LoadedVersion == status.Version || !status.Registered ? "" : "（与登记版本不同）"));
         open.Text = status.PhotoshopRunning ? "切换到 Photoshop" : "启动 Photoshop";
         open.Enabled = status.PhotoshopRunning || status.PhotoshopPath != "";
+        repair.Text = repairing ? "正在下载并校验…" : status.PluginState == "missing" ? "安装插件" : "重新安装插件";
+        repair.Enabled = !repairing;
+    }
+
+    static bool CheckInstallerHash(string path, string expected)
+    {
+        if (!File.Exists(path)) return false;
+        using (var hash = SHA256.Create())
+        using (var input = File.OpenRead(path))
+        {
+            var actual = BitConverter.ToString(hash.ComputeHash(input)).Replace("-", "");
+            return String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    static async Task<string> DownloadInstallerAsync()
+    {
+        var fileName = "WfArtAssistant-" + LauncherVersion + "-Installer.exe";
+        var url = ReleaseRoot + "v" + LauncherVersion + "/" + fileName;
+        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "WF美工助手", "InstallerCache");
+        Directory.CreateDirectory(cache);
+        var installer = Path.Combine(cache, fileName);
+
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+        {
+            var checksum = await client.GetStringAsync(url + ".sha256").ConfigureAwait(false);
+            var match = Regex.Match(checksum.Trim(), @"\A([0-9a-fA-F]{64})[ \t]+([^\r\n]+)\z");
+            if (!match.Success || match.Groups[2].Value != fileName)
+                throw new InvalidDataException("官方安装包校验文件格式不正确。");
+            var expected = match.Groups[1].Value;
+            if (CheckInstallerHash(installer, expected)) return installer;
+
+            var download = Path.Combine(cache, Guid.NewGuid().ToString("N") + ".download");
+            try
+            {
+                using (var response = await client.GetAsync(url).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    using (var output = File.Create(download))
+                        await response.Content.CopyToAsync(output).ConfigureAwait(false);
+                }
+                if (!CheckInstallerHash(download, expected))
+                    throw new InvalidDataException("安装包校验失败，请重试。");
+                if (File.Exists(installer)) File.Replace(download, installer, null);
+                else File.Move(download, installer);
+                return installer;
+            }
+            finally { File.Delete(download); }
+        }
+    }
+
+    bool CanInstallPlugin()
+    {
+        using (var process = FindPhotoshopProcess())
+        {
+            if (process == null) return true;
+        }
+        MessageBox.Show(this, "请保存文档并退出 Photoshop，然后继续安装插件。", Text,
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
+    }
+
+    async Task RepairPluginAsync()
+    {
+        if (repairing || !CanInstallPlugin()) return;
+        repairing = true;
+        RefreshStatus();
+        try
+        {
+            var installer = await DownloadInstallerAsync();
+            if (IsDisposed || !CanInstallPlugin()) return;
+            using (Process.Start(new ProcessStartInfo(installer)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = "/NOCLOSEAPPLICATIONS /NORESTART",
+                WorkingDirectory = Path.GetDirectoryName(installer),
+            })) { }
+            Close();
+        }
+        catch (Exception error)
+        {
+            if (error is System.ComponentModel.Win32Exception &&
+                ((System.ComponentModel.Win32Exception)error).NativeErrorCode == 1223) return;
+            if (!(error is HttpRequestException || error is IOException || error is InvalidDataException || error is UnauthorizedAccessException ||
+                error is TaskCanceledException || error is System.ComponentModel.Win32Exception)) throw;
+            if (!IsDisposed)
+                MessageBox.Show(this, "安装未开始。请检查网络或安装权限后重试。\n\n" + error.Message,
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            repairing = false;
+            if (!IsDisposed) RefreshStatus();
+        }
     }
 
     void OpenPhotoshop()

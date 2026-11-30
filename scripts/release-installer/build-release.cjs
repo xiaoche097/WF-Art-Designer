@@ -141,7 +141,7 @@ function buildInstallerIfPossible() {
         console.log("installer script: " + innoScript);
         return false;
     }
-    buildLauncher(releaseDir, path.join(dist, "icons", "icon.ico"));
+    buildLauncher(releaseDir, path.join(dist, "icons", "icon.ico"), version);
     run(iscc, [innoScript], { cwd: releaseDir });
     if (!fs.existsSync(installer)) throw new Error("Inno Setup did not create installer");
     writeHash(installer);
