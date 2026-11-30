@@ -127,9 +127,11 @@ export function ClothTool({ connected }) {
         setSource(next);
         notify("正在识别衣物…");
         try {
-            const detected = await findClothes(next.frame, next.limit);
+            const detected = await findClothes(next.frame, next.limit, next.hasMask);
             if (!detected) {
-                notify("没有可靠的衣物范围。请调整 Photoshop 选区或换图后重新读取。", true);
+                notify(next.hasMask
+                    ? "选定范围内未识别出可靠的衣物。请检查选区或图层蒙版。"
+                    : "未识别到可靠的穿着范围。平铺衣物请先框选衣物或使用图层蒙版，再重新读取。", true);
                 return;
             }
             const approved = await invoke("cloth.registerScope", {

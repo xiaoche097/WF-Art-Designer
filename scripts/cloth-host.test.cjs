@@ -109,6 +109,42 @@ test("independent garment controls isolate tone estimates and brush edits only a
     assert.equal(after[fold * 4], rgba[fold * 4]);
 });
 
+test("portrait scope excludes occluders and preserves connected dark fabric", () => {
+    const width = 32, height = 32, count = width * height;
+    const pixels = new Uint8ClampedArray(count * 4);
+    const atr = new Float32Array(count * 18).fill(-3);
+    const selfie = new Float32Array(count * 6).fill(-3);
+    const limit = new Uint8Array(count).fill(255);
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            const shirt = x >= 5 && x < 19 && y >= 8 && y < 18;
+            const shorts = x >= 7 && x < 17 && y >= 18 && y < 27;
+            const other = x >= 24 && x < 29 && y >= 20 && y < 27;
+            const hand = x >= 8 && x < 12 && y >= 11 && y < 15;
+            const skin = y < 5 || hand;
+            const belt = y === 17 && shirt;
+            const dx = x === 5 && shirt;
+            pixels.set(skin ? [190, 130, 85, 255] : shorts || other ? [22, 19, 20, 255] : [210, 140, 164, 255], p * 4);
+            atr[(belt ? 8 : dx ? 11 : shirt ? 4 : shorts || other ? 6 : 0) * count + p] = 5;
+            if (dx) atr[4 * count + p] = 3;
+            selfie[p * 6 + (skin ? 2 : shirt || (shorts && y < 20) ? 4 : 0)] = 4;
+            if (shorts && y >= 20 || other) selfie[p * 6 + 4] = -2;
+        }
+    }
+    const { buildClothingScope } = require("../src/retouch/clothScope");
+    const frame = { width, height, pixels };
+    const p = (x, y) => y * width + x;
+    limit[p(15, 10)] = 0;
+    const result = buildClothingScope(frame, limit, atr, selfie);
+    assert.ok(result.mask[p(16, 11)] > 0);
+    assert.ok(result.mask[p(5, 11)] > 0, "a second opinion can recover a weak collar edge");
+    assert.ok(result.mask[p(10, 24)] > 0, "nearby confirmed shorts allow dark fabric recovery");
+    for (const point of [[9, 13], [10, 17], [26, 23], [15, 10]]) assert.equal(result.mask[p(...point)], 0);
+    const noPortrait = new Float32Array(selfie.length).fill(-3);
+    assert.equal(buildClothingScope(frame, limit, atr, noPortrait), null);
+    assert.ok(buildClothingScope(frame, limit, atr, noPortrait, true)?.mask.some(Boolean));
+});
+
 test("wrinkle correction separates print contrast from same-color shading", () => {
     const width = 320, height = 128;
     const mask = new Uint8Array(width * height).fill(255);

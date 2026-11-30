@@ -1646,14 +1646,32 @@ async function wfArtAssistantExecutePsCaptureSelectionModalCore(mode, sizeOpts) 
     return out;
 }
 
-export function setupBridge(webviewEl) {
-    if (webviewEl) _wfArtAssistantBridgeMainWebviewEl = webviewEl;
+let notifyMainPanelReady = null;
 
-    const sendToWebview = (msg) => wfArtAssistantBridgePostToMainApp(msg);
+export function disconnectBridge(webviewEl) {
+    if (webviewEl !== _wfArtAssistantBridgeMainWebviewEl) return;
+    if (_wfArtAssistantBridgeWebviewListenerTarget === webviewEl) {
+        webviewEl.removeEventListener("message", _wfArtAssistantBridgeStoredHandleMessage);
+        _wfArtAssistantBridgeWebviewListenerTarget = null;
+    }
+    _wfArtAssistantBridgeMainWebviewEl = null;
+    notifyMainPanelReady = null;
+}
+
+export function setupBridge(webviewEl, onReady) {
+    if (webviewEl) {
+        _wfArtAssistantBridgeMainWebviewEl = webviewEl;
+        notifyMainPanelReady = onReady;
+    }
 
     const handleMessage = async (e) => {
+        const requestView = _wfArtAssistantBridgeMainWebviewEl;
+        if (!requestView || (e.source && e.source !== requestView)) return;
         const request = normalizeWfaBridgeRequest(e.data);
         if (!request) return;
+        const sendToWebview = (msg) => {
+            if (_wfArtAssistantBridgeMainWebviewEl === requestView) wfArtAssistantBridgePostToMainApp(msg);
+        };
 
         const { id, method, args } = request;
         let result, error;
@@ -1666,6 +1684,7 @@ export function setupBridge(webviewEl) {
             }
             switch (method) {
                 case "launcher.panelReady": {
+                    notifyMainPanelReady?.();
                     const data = await fs.getDataFolder();
                     const marker = await data.createFile("launcher-panel-ready.txt", { overwrite: true });
                     await marker.write(PLUGIN_VERSION, { format: formats.utf8 });

@@ -1,11 +1,10 @@
-import React, { useLayoutEffect, useRef } from "react";
-import ReactDOM from "react-dom";
 import { entrypoints } from "uxp";
-import { setupBridge, wfArtAssistantPostMainWebviewUploadSessionsInvalidated } from "./bridgeHandlers.js";
+import { app } from "photoshop";
+import { disconnectBridge, setupBridge, wfArtAssistantPostMainWebviewUploadSessionsInvalidated } from "./bridgeHandlers.js";
+import { mountPanelStartup } from "./panelStartup.js";
+import manifest from "../manifest.json";
 
 const PANEL_ID = "wfArtAssistantPanel";
-const MAIN_WEBVIEW_ID = "app-webview";
-const MAIN_WEBVIEW_SRC = "plugin:/app.html";
 const INVALIDATE_DELAY_MS = 400;
 const DEFAULT_PANEL_WIDTH = 350;
 const DEFAULT_PANEL_HEIGHT = 400;
@@ -19,6 +18,7 @@ const panelMenuHandlers = {
 
 let panelRoot = null;
 let panelHost = null;
+let panelStartup = null;
 
 function resolvePanelNode(eventOrNode) {
     if (!eventOrNode) return null;
@@ -65,73 +65,26 @@ function resetPanelSizeToDefault() {
     }
 }
 
-function buildMainWebview() {
-    const webview = document.createElement("webview");
-    webview.id = MAIN_WEBVIEW_ID;
-    webview.setAttribute("src", MAIN_WEBVIEW_SRC);
-    webview.style.cssText = "position:relative;display:block;flex:1 1 auto;width:100%;height:100%;min-height:0;border:0;";
-    return webview;
-}
-
-function mountMainWebview(hostNode) {
-    if (!hostNode) return null;
-    let webview = hostNode.querySelector(`#${MAIN_WEBVIEW_ID}`);
-    if (!webview) {
-        webview = buildMainWebview();
-        hostNode.appendChild(webview);
-    }
-    setupBridge(webview);
-    return webview;
-}
-
-function useSingleWebviewMount(hostRef) {
-    const webviewRef = useRef(null);
-    useLayoutEffect(() => {
-        if (webviewRef.current) return undefined;
-        webviewRef.current = mountMainWebview(hostRef.current);
-        return () => {
-            webviewRef.current = null;
-        };
-    }, [hostRef]);
-}
-
-function HostWebviewPanel() {
-    const hostRef = useRef(null);
-    useSingleWebviewMount(hostRef);
-    return (
-        <div
-            ref={hostRef}
-            style={{
-                position: "relative",
-                display: "flex",
-                flexDirection: "column",
-                width: "100%",
-                height: "100%",
-                minHeight: 0,
-                margin: 0,
-                padding: 0,
-                overflow: "hidden",
-                background: "#1e1e1e",
-            }}
-        />
-    );
-}
-
 function getPanelRoot() {
     if (panelRoot) return panelRoot;
     panelRoot = document.createElement("div");
     preparePanelRoot(panelRoot);
-    ReactDOM.render(<HostWebviewPanel />, panelRoot);
     return panelRoot;
 }
 
 function attachPanel(eventOrNode) {
     const host = resolvePanelNode(eventOrNode);
     const root = getPanelRoot();
-    if (!host) return root;
-    if (root.parentNode && root.parentNode !== host) root.parentNode.removeChild(root);
-    if (root.parentNode !== host) host.appendChild(root);
-    panelHost = host;
+    if (host && host !== root) {
+        if (root.parentNode && root.parentNode !== host) root.parentNode.removeChild(root);
+        if (root.parentNode !== host) host.appendChild(root);
+        panelHost = host;
+    }
+    panelStartup ??= mountPanelStartup(root, {
+        connect: setupBridge,
+        disconnect: disconnectBridge,
+        versionLabel: `Photoshop ${app.version || "未知版本"} / WF ${manifest.version}`,
+    });
     return root;
 }
 
@@ -141,13 +94,8 @@ function detachPanel() {
 }
 
 function destroyPanel() {
-    if (panelRoot) {
-        try {
-            ReactDOM.unmountComponentAtNode(panelRoot);
-        } catch (error) {
-            console.warn("[WfArtAssistant Host] panel unmount failed:", error);
-        }
-    }
+    panelStartup?.destroy();
+    panelStartup = null;
     detachPanel();
     panelRoot = null;
 }

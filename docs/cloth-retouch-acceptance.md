@@ -1,5 +1,19 @@
 # 衣物美化 P0 / P1 验收记录
 
+## v2.4.28 多样片复测
+
+额外跑了五张公开样片，覆盖远景侧身风衣与白裤、牛仔外套与黑色长裙、镂空连衣裙、黑外套与牛仔裤、户外叠穿。修正前，远景侧身图会被整体拒绝，黑色长裙和黑外套被第二个模型大片判为背景。新版结合衣物模型与已确认衣料的连通性恢复深色区域，并支持画面中占比更小的远景人物。五张均识别出主要衣物。远景的右侧白裤腿、镂空裙边和局部衣料褶缝仍有漏选。图片没有人工标注，不能据此推算全量识别准确率。
+
+样片来源为 [风衣和白裤](https://www.pexels.com/photo/a-female-model-in-a-beige-coat-and-white-jeans-14330785/)、[牛仔外套和黑裙](https://www.pexels.com/photo/woman-in-jean-jacket-and-dress-23338670/)、[镂空连衣裙](https://www.pexels.com/photo/woman-in-brown-long-sleeve-dress-standing-beside-the-concrete-wall-9638153/)、[黑外套和牛仔裤](https://www.pexels.com/photo/woman-in-jeans-and-coat-11738318/) 和 [户外叠穿](https://www.pexels.com/photo/brunette-woman-in-denim-jacket-and-black-dress-posing-on-sidewalk-21390391/)。
+
+## v2.4.27 衣物蒙版校验
+
+使用同一张粉色露肩上衣配黑短裤的原图，以及前一轮白衬衫样片。校正 SCHP 输入通道顺序后，用第二个本地模型识别皮肤、头发和配件。两份结果结合后对蒙版边缘留安全像素，最后与 Photoshop 选区、图层蒙版和原图 Alpha 取交集。深色下装根据与确认衣物区域的连通性恢复覆盖，避免单独采信任一模型。
+
+在打包后的面板中运行真实模型，并用 Photoshop 宿主的蒙版约束函数核对 20 个采样点。粉衣的肩膀、前臂、手、大腿、头发和背景采样点权重均为 0，领口、袖子和两条裤腿的采样点均有覆盖。白衬衫的衣领、胸口及袖子采样有覆盖，手、手指、手表、皮带及领口皮肤的采样点权重为 0。白衬衫画面底部有一截深色裤子，叠色中仍能看到覆盖不连续。
+
+平铺样片未检测到可信的人体皮肤范围，要求使用 Photoshop 选区或像素蒙版限定范围。双模型推理全程本地运行。[SCHP](https://github.com/PeikeLi/Self-Correction-Human-Parsing) · [MediaPipe Selfie Multiclass](https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter)
+
 ## v2.4.26 去褶效果对照
 
 在本机像素蛋糕中分别记录原图、仅细褶、仅粗褶和两项同时启用的预览。两项同时启用时，条纹衫的总强度为 99，白衬衫为 100。条纹衫保留了黑白反差、下摆线迹和大部分条纹弯曲。白衬衫的袖褶阴影变浅，领口、口袋和横过胸口的主阴影仍可辨认。样片来源为 [Inga Munsinger Cotton 的条纹衫](https://commons.wikimedia.org/wiki/File:Marini%C3%A8re.jpg) 和 [Pexels 的白衬衫](https://www.pexels.com/photo/man-wearing-white-dress-shirt-with-arms-crossed-2294492/)。

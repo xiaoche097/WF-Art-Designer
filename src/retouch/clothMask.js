@@ -1,8 +1,10 @@
 import { env, InferenceSession, Tensor } from "onnxruntime-web/wasm";
-import { insetConfidenceMask } from "../../plugin/host/retouch/clothComposite.js";
+import { buildClothingScope } from "./clothScope.js";
 
-const INPUT_EDGE = 512;
-const MODEL = "schp-atr-18-int8-static.onnx";
+const GARMENT_EDGE = 512;
+const PROTECTION_EDGE = 256;
+const GARMENT_MODEL = "schp-atr-18-int8-static.onnx";
+const PROTECTION_MODEL = "selfie-multiclass-256.onnx";
 const WASM = "ort-wasm-simd-threaded";
 let sessionPromise;
 
@@ -38,92 +40,81 @@ function loadPackagedBytes(file) {
     });
 }
 
-async function loadSession() {
+async function loadSessions() {
     const wasm = await loadPackagedBytes(WASM + ".wasm");
     const loader = await loadPackagedBytes(WASM + ".mjs");
-    const model = await loadPackagedBytes(MODEL);
     const mjs = URL.createObjectURL(new Blob([loader], { type: "text/javascript" }));
     const binary = URL.createObjectURL(new Blob([wasm], { type: "application/wasm" }));
     env.wasm.numThreads = 1;
     env.wasm.wasmPaths = { mjs, wasm: binary };
+    const options = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
+    let garments;
     try {
-        return await InferenceSession.create(model, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+        garments = await InferenceSession.create(await loadPackagedBytes(GARMENT_MODEL), options);
+        const protection = await InferenceSession.create(await loadPackagedBytes(PROTECTION_MODEL), options);
+        return { garments, protection };
+    } catch (error) {
+        if (garments) await garments.release();
+        throw error;
     } finally {
         URL.revokeObjectURL(mjs);
         URL.revokeObjectURL(binary);
     }
 }
 
-function tensorFromImage({ width, height, pixels }) {
+function canvasFromImage({ width, height, pixels }) {
     const source = document.createElement("canvas");
     source.width = width;
     source.height = height;
     const context = source.getContext("2d");
     context.putImageData(new ImageData(pixels, width, height), 0, 0);
+    return source;
+}
 
+function resizedPixels(source, edge) {
     const input = document.createElement("canvas");
-    input.width = input.height = INPUT_EDGE;
+    input.width = input.height = edge;
     const target = input.getContext("2d");
     target.fillStyle = "white";
-    target.fillRect(0, 0, INPUT_EDGE, INPUT_EDGE);
-    target.drawImage(source, 0, 0, INPUT_EDGE, INPUT_EDGE);
-    const rgba = target.getImageData(0, 0, INPUT_EDGE, INPUT_EDGE).data;
-    const plane = INPUT_EDGE * INPUT_EDGE;
+    target.fillRect(0, 0, edge, edge);
+    target.drawImage(source, 0, 0, edge, edge);
+    return target.getImageData(0, 0, edge, edge).data;
+}
+
+function garmentTensor(source) {
+    const rgba = resizedPixels(source, GARMENT_EDGE);
+    const plane = GARMENT_EDGE * GARMENT_EDGE;
     const data = new Float32Array(plane * 3);
     const mean = [.406, .456, .485];
     const deviation = [.225, .224, .229];
     for (let channel = 0; channel < 3; channel++) {
-        for (let p = 0; p < plane; p++) data[channel * plane + p] = (rgba[p * 4 + channel] / 255 - mean[channel]) / deviation[channel];
+        for (let p = 0; p < plane; p++) data[channel * plane + p] = (rgba[p * 4 + 2 - channel] / 255 - mean[channel]) / deviation[channel];
     }
-    return new Tensor("float32", data, [1, 3, INPUT_EDGE, INPUT_EDGE]);
+    return new Tensor("float32", data, [1, 3, GARMENT_EDGE, GARMENT_EDGE]);
 }
 
-function clothingPixels(logits, frame, limit) {
-    const { width, height, pixels } = frame;
-    const [, classes, rows, cols] = logits.dims;
-    if (classes !== 18) throw Error("衣物模型输出类别不符合预期");
-    const plane = rows * cols;
-    const scores = logits.data;
-    const classRegion = { 4: 1, 5: 5, 6: 2, 7: 3, 9: 4, 10: 4 };
-    const type = new Uint8Array(plane);
-    const opacity = new Uint8Array(plane);
-    for (let p = 0; p < plane; p++) {
-        let best = -Infinity, runnerUp = -Infinity, label = 0;
-        for (let c = 0; c < classes; c++) {
-            const score = scores[c * plane + p];
-            if (score > best) {
-                runnerUp = best;
-                best = score;
-                label = c;
-            } else if (score > runnerUp) runnerUp = score;
-        }
-        const region = classRegion[label];
-        if (!region || best - runnerUp <= 1.5) continue;
-        type[p] = region;
-        opacity[p] = Math.round(Math.min(1, (best - runnerUp - 1.5) / 1.5) * 255);
+function protectionTensor(source) {
+    const rgba = resizedPixels(source, PROTECTION_EDGE);
+    const area = PROTECTION_EDGE * PROTECTION_EDGE;
+    const data = new Float32Array(area * 3);
+    for (let p = 0; p < area; p++) {
+        for (let c = 0; c < 3; c++) data[p * 3 + c] = rgba[p * 4 + c] / 255;
     }
-    const safeOpacity = insetConfidenceMask(opacity, type, cols, rows);
-    const mask = new Uint8ClampedArray(width * height);
-    const regions = new Uint8Array(width * height);
-    for (let y = 0, p = 0; y < height; y++) {
-        const row = Math.floor((y + .5) * rows / height) * cols;
-        for (let x = 0; x < width; x++, p++) {
-            if (!limit[p] || pixels[p * 4 + 3] !== 255) continue;
-            const t = row + Math.floor((x + .5) * cols / width);
-            mask[p] = Math.min(limit[p], safeOpacity[t]);
-            if (mask[p]) regions[p] = type[t];
-        }
-    }
-    return mask.some(Boolean) ? { mask, regions } : null;
+    return new Tensor("float32", data, [1, PROTECTION_EDGE, PROTECTION_EDGE, 3]);
 }
 
-export async function findClothes(frame, limit) {
-    sessionPromise ??= loadSession().catch(error => {
+export async function findClothes(frame, limit, hasManualLimit) {
+    sessionPromise ??= loadSessions().catch(error => {
         sessionPromise = null;
         throw error;
     });
-    const session = await sessionPromise;
-    const tensor = tensorFromImage(frame);
-    const { logits } = await session.run({ pixel_values: tensor }, ["logits"]);
-    return clothingPixels(logits, frame, limit);
+    const { garments, protection } = await sessionPromise;
+    const image = canvasFromImage(frame);
+    const { logits } = await garments.run({ pixel_values: garmentTensor(image) }, ["logits"]);
+    const { Identity: protectedLogits } = await protection.run({ input_29: protectionTensor(image) }, ["Identity"]);
+    if (logits.dims.join(",") !== `1,18,${GARMENT_EDGE},${GARMENT_EDGE}` ||
+        protectedLogits.dims.join(",") !== `1,${PROTECTION_EDGE},${PROTECTION_EDGE},6`) {
+        throw Error("衣物模型输出尺寸不符合预期");
+    }
+    return buildClothingScope(frame, limit, logits.data, protectedLogits.data, hasManualLimit);
 }

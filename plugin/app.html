@@ -118,6 +118,6 @@
       window.__wfaShowFatal("插件初始化失败", detail);
     };
   </script>
-  <script src="app.js"></script>
+  <script src="app.js" onerror="window.__wfaShowFatal('插件资源加载失败', '无法读取 app.js。请使用完整安装包重新安装。')"></script>
 </body>
 </html>

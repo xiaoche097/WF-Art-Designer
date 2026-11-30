@@ -10,7 +10,7 @@
 
 ## 安装
 
-支持 Windows 上的 Photoshop 25.0 及更新版本。
+支持 Windows 上的 Photoshop 26.0 及更新版本。本地面板依赖 UXP 8 和 Edge WebView2 Runtime。
 
 1. 打开 [最新发布页](https://github.com/xiaoche097/WF-Art-Designer/releases/latest)，在 **Assets** 下载 `WfArtAssistant-<版本>-Installer.exe`。
 2. 保存文档，退出 Photoshop，运行 EXE 安装。
@@ -44,7 +44,7 @@
 
 「局部修复 · AI」提供去毛球与灰尘、去汗渍、衣缘修整、衣物精修、裙子蓬松、裙摆平整及独立鞋面去污。需要在织影账户管理中配置图片编辑模型，并确认发送。只发送授权区域内的像素。生成后可比较原图、调节效果强度，再写入新图层。衣缘和裙摆的修饰限于原轮廓内。
 
-平铺衣物或边缘识别不完整时，可以在「高级 · 蒙版」中使用 Photoshop 选区、图层蒙版或画笔。常见非 sRGB 和 16 位文档会自动准备 8 位 sRGB 工作副本，原文档保留原格式。美化主要减弱可见的褶皱明暗，适合适度修饰。通过源码构建时，首次构建会下载并校验随包附带的识别模型。[衣物美化验收记录](docs/cloth-retouch-acceptance.md)
+穿着照在本机同时识别衣物和皮肤、头发、配件。平铺衣物先在 Photoshop 框选，或者在「高级 · 蒙版」中选取像素蒙版。常见非 sRGB 和 16 位文档会自动准备 8 位 sRGB 工作副本，原文档保留原格式。美化主要减弱可见的褶皱明暗，适合适度修饰。通过源码构建时，首次构建会下载并校验随包附带的识别模型。[衣物美化验收记录](docs/cloth-retouch-acceptance.md)
 
 ## 提示词库与 Skills Wiki
 
@@ -84,6 +84,10 @@ npm run serve:web
 - `src/` 是 React 界面，`plugin/host/` 是 UXP 宿主桥接，`local-engine/` 是本地 SAM 服务。
 - `npm run build:prod` 生成插件目录 `dist/`。
 - `npm run release:plain` 生成 Windows EXE 和 CCX。可以通过 `ISCC` 环境变量指定 Inno Setup 编译器。
+
+### 面板启动失败
+
+先核对 Photoshop 版本和 Windows 中的 Microsoft Edge WebView2 Runtime。面板显示「未能启动」时，可点「重试加载」。报障时附上面板中的错误代码、Photoshop 版本和插件版本。升级后仍加载到旧版时，检查系统和用户 UXP 目录有无同 ID 的旧副本，以及两个登记的版本能否对应到磁盘文件。 [Adobe WebView 版本要求](https://developer.adobe.com/photoshop/uxp/2022/uxp-api/reference-js/global-members/html-elements/html-web-view-element) · [Microsoft WebView2 Runtime 检测说明](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed)
 
 ### 发布新版
 
