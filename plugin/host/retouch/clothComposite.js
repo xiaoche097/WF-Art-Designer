@@ -60,6 +60,7 @@ function insideGarment(mask, regions, width, height, shoe = false) {
     const result = interiorMask(mask, regions, width, height);
     for (let p = 0; p < result.length; p++) {
         if (shoe ? regions[p] !== 4 : ![1, 2, 3, 5].includes(regions[p])) result[p] = 0;
+        else if (!shoe && result[p]) result[p] = Math.round((mask[p] + result[p]) / 2);
     }
     return result;
 }

@@ -84,16 +84,86 @@ function buildToneBands(rgba, mask, width, height, regions) {
     const broad = smoothTone(brightness, width, height, horizontal, vertical, Math.max(4, edge * .025));
     const fine = new Float32Array(mask.length);
     const coarse = new Float32Array(mask.length);
+    const reach = new Uint16Array(mask.length);
+    const fineRadius = Math.max(3, Math.round(edge * .006));
+    const coarseRadius = Math.max(fineRadius + 2, Math.round(edge * .021));
+    const analysis = { texture, detail, horizontal, vertical, width, height, reach, fine, coarse };
+    for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
+        const length = Math.hypot(dx, dy);
+        measureFolds(analysis, dx, dy, Math.max(2, Math.round(fineRadius / length)), Math.round(coarseRadius / length));
+    }
     for (let p = 0; p < mask.length; p++) {
-        if (!mask[p] || rgba[p * 4 + 3] !== 255) continue;
         const fabricWeight = 1 - Math.min(.78, edgeDensity[p] * 8);
         const narrowFold = detail[p] - texture[p];
         const broadFold = broad[p] - detail[p];
-        // Lift the crease shadow more than its companion highlight.
-        fine[p] = fabricWeight * Math.max(-13, Math.min(24, narrowFold * (narrowFold < 0 ? .4 : .7)));
-        coarse[p] = fabricWeight * Math.max(-14, Math.min(26, broadFold * (broadFold < 0 ? .22 : .4)));
+        const broadOnly = fine[p] * coarse[p] > 0
+            ? Math.sign(coarse[p]) * Math.max(0, Math.abs(coarse[p]) - Math.abs(fine[p])) : coarse[p];
+        fine[p] = fabricWeight * foldCorrection(narrowFold, fine[p], .68, .4, 24);
+        coarse[p] = fabricWeight * foldCorrection(broadFold, broadOnly, .37, .22, 26);
     }
-    return { fine, coarse };
+    const feather = Math.max(1, edge * .0017);
+    return {
+        fine: smoothTone(fine, width, height, horizontal, vertical, feather),
+        coarse: smoothTone(coarse, width, height, horizontal, vertical, feather),
+    };
+}
+
+// Measure a ridge or valley across the fold. Both flanks must be reachable
+// within the garment, and a one-sided light transition does not form a fold.
+function measureFolds({ texture, detail, horizontal, vertical, width, height, reach, fine, coarse }, dx, dy, small, large) {
+    const step = dx + dy * width;
+    function connected(p, q) {
+        if (!dy) return horizontal[p] >= .22;
+        if (!dx) return vertical[p] >= .22;
+        const near = p - dx, far = q + dx;
+        return Math.max(
+            Math.min(horizontal[dx > 0 ? p : near], vertical[near]),
+            Math.min(vertical[p], horizontal[dx > 0 ? far : q]),
+        ) >= .22;
+    }
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            const inBounds = y >= dy && x - dx >= 0 && x - dx < width;
+            reach[p] = inBounds && connected(p, p - step) ? Math.min(large, reach[p - step] + 1) : 0;
+        }
+    }
+    for (let y = height - 1, p = reach.length - 1; y >= 0; y--) {
+        for (let x = width - 1; x >= 0; x--, p--) {
+            const inBounds = y + dy < height && x + dx >= 0 && x + dx < width;
+            const left = reach[p];
+            const right = inBounds && connected(p + step, p) ? Math.min(large, reach[p + step] + 1) : 0;
+            reach[p] = right;
+            if (!left || !right) continue;
+            const narrow = pairedContrast(texture, p, step, left, right, small);
+            const broad = pairedContrast(detail, p, step, left, right, large);
+            if (Math.abs(narrow) > Math.abs(fine[p])) fine[p] = narrow;
+            if (Math.abs(broad) > Math.abs(coarse[p])) coarse[p] = broad;
+        }
+    }
+}
+
+function pairedContrast(values, p, step, left, right, radius) {
+    const a = Math.min(radius, left);
+    const b = Math.min(radius, right);
+    if (Math.min(a, b) < Math.max(1, Math.floor(radius * .45))) return 0;
+    const first = values[p - a * step] - values[p];
+    const second = values[p + b * step] - values[p];
+    if (first * second <= 0) return 0;
+    // A short flank next to an occlusion can still support a fold, but
+    // cannot use a brighter neighbor across the silhouette as a reference.
+    const balanced = Math.min(Math.abs(first), Math.abs(second));
+    const baseline = Math.abs((first * b + second * a) / (a + b));
+    return Math.sign(first) * Math.min(baseline, balanced * 1.6) * Math.min(1, (a + b) / (radius * 1.65));
+}
+
+function foldCorrection(band, directional, lift, lower, maximum) {
+    const contrast = band * directional > 0 ? Math.abs(directional) : 0;
+    const evidence = Math.min(1, Math.max(0, contrast - 1) / 10);
+    const deep = Math.min(1, Math.max(0, contrast - 12) / 18);
+    // Allow deeper correction where both flanks agree with the tone band.
+    // One-sided lighting transitions keep most of their original contrast.
+    return band > 0 ? Math.min(maximum, band * (lift + .20 * evidence + .24 * deep)) :
+        Math.max(-14, band * lower * (.72 + .28 * evidence));
 }
 
 function toneAffinity(p, q, rgba, mask, brightness, regions, hardEdges) {

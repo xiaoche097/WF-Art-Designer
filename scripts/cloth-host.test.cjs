@@ -8,9 +8,11 @@ test("garment and shoe scope erodes boundaries and never accepts skin, accessori
     const regions = Uint8Array.from({ length: width * height }, (_, p) =>
         p % width < 4 ? 1 : p % width > 4 ? 4 : 0);
     const mask = new Uint8Array(regions.length).fill(255);
+    mask[2 * width + 1] = 170;
     const clothing = insideGarment(mask, regions, width, height);
     const shoes = insideGarment(mask, regions, width, height, true);
-    assert.equal(clothing[2 * width + 2], 255);
+    assert.equal(clothing[2 * width + 1], 170);
+    assert.equal(clothing[2 * width + 2], 213);
     assert.equal(clothing[2 * width + 3], 0);
     assert.equal(shoes[2 * width + 6], 255);
     for (let p = 0; p < regions.length; p++) {
@@ -134,10 +136,17 @@ test("portrait scope excludes occluders and preserves connected dark fabric", ()
     const { buildClothingScope } = require("../src/retouch/clothScope");
     const frame = { width, height, pixels };
     const p = (x, y) => y * width + x;
+    // The portrait model slightly prefers background at a cloth overlap.
+    // The garment model and adjacent fabric agree that the point is covered.
+    selfie[p(15, 13) * 6] = 4.4;
+    selfie[p(16, 13) * 6] = 4.4;
+    pixels.set([135, 130, 45, 255], p(16, 13) * 4);
     limit[p(15, 10)] = 0;
     const result = buildClothingScope(frame, limit, atr, selfie);
     assert.ok(result.mask[p(16, 11)] > 0);
     assert.ok(result.mask[p(5, 11)] > 0, "a second opinion can recover a weak collar edge");
+    assert.equal(result.mask[p(15, 13)], 170, "a locally consistent corner receives a soft mask");
+    assert.equal(result.mask[p(16, 13)], 0, "a differently colored object cannot extend the mask");
     assert.ok(result.mask[p(10, 24)] > 0, "nearby confirmed shorts allow dark fabric recovery");
     for (const point of [[9, 13], [10, 17], [26, 23], [15, 10]]) assert.equal(result.mask[p(...point)], 0);
     const noPortrait = new Float32Array(selfie.length).fill(-3);
@@ -165,6 +174,38 @@ test("wrinkle correction separates print contrast from same-color shading", () =
     const crease = (100 * width + 160) * 4;
     assert.ok(result[crease] > rgba[crease] + 1, "the same-color crease should lighten");
     assert.ok(result[crease + 4 * width] - result[crease] >= 3, "weave contrast should remain visible");
+});
+
+test("directional correction treats folds beside an occlusion without flattening form lighting", () => {
+    const width = 420, height = 280;
+    const mask = new Uint8Array(width * height);
+    const pixels = new Uint8Array(mask.length * 4);
+    const at = (x, y) => (y * width + x) * 4;
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            const fabric = x >= 25 && x < 397 && y >= 15 && y < 260 && !(x < 77 && y >= 105);
+            mask[p] = fabric ? 255 : 0;
+            const light = 184 + 31 * Math.tanh((x - 240) / 48);
+            const fine = 29 * Math.exp(-((x - 128) ** 2) / 7);
+            const coarse = 40 * Math.exp(-((x - 326) ** 2) / 95);
+            const corner = y >= 98 ? 28 * Math.exp(-((x - 85) ** 2) / 40) : 0;
+            const value = fabric ? Math.round(light - fine - coarse - corner) + (y % 2 ? 4 : 0) : 43;
+            pixels.set([value + 5, value, value - 5, 255], p * 4);
+        }
+    }
+    const bands = buildToneBands(pixels, mask, width, height);
+    const field = combineToneBands(bands, { fine: 100, coarse: 100 });
+    const result = renderTone(pixels, width, height, field, width, height, mask, 100);
+    for (const [x, y, minimum] of [[128, 150, 8], [326, 150, 8], [85, 155, 7]]) {
+        const i = at(x, y);
+        assert.ok(result[i] - pixels[i] >= minimum);
+    }
+    for (const x of [225, 237]) assert.equal(result[at(x, 150)], pixels[at(x, 150)]);
+    assert.ok(result[at(128, 151)] - result[at(128, 150)] >= 3);
+    for (let p = 0; p < mask.length; p++) {
+        const i = p * 4;
+        if (!mask[p]) assert.deepEqual(result.subarray(i, i + 4), pixels.subarray(i, i + 4));
+    }
 });
 
 test("P0 compositor preserves source alpha, hidden RGB and all unmasked bytes", () => {

@@ -137,6 +137,24 @@ function connectFabric(mask, pending, regions, width, height) {
     }
 }
 
+function recoverFabricEdges(pixels, mask, pending, regions, width, height) {
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1, p = y * width + 1; x < width - 1; x++, p++) {
+            if (pending[p] !== 4) continue;
+            const i = p * 4;
+            let matches = 0;
+            for (const step of [-1, 1, -width, width]) {
+                const q = p + step;
+                if (mask[q] < 220 || regions[q] !== regions[p]) continue;
+                const j = q * 4;
+                const red = pixels[i] - pixels[j], green = pixels[i + 1] - pixels[j + 1], blue = pixels[i + 2] - pixels[j + 2];
+                if (Math.abs(green) <= 23 && Math.abs(red - green) <= 10 && Math.abs(blue - green) <= 10) matches++;
+            }
+            if (matches >= 2) mask[p] = 170;
+        }
+    }
+}
+
 function mergeLowerLabels(mask, regions, width, height) {
     const seen = new Uint8Array(mask.length);
     const group = new Int32Array(mask.length);
@@ -196,10 +214,16 @@ function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasMa
         } else if (dark && garments.lowerMargin[p] > -2.6 && margin > -.4) {
             if (!isLower(region)) regions[p] = 2;
             pending[p] = 1;
+        } else if (body > 1.25 && clothing > -.65 && margin > 1.5 &&
+            garments.protectedMargin[p] < -.7 && garments.accessoryMargin[p] < -.7) {
+            // A local dip in clothing confidence near an overlap can be repaired
+            // using adjacent, high-confidence pixels of the same material.
+            pending[p] = 4;
         }
     }
     if (person.portrait) {
         connectFabric(mask, pending, regions, width, height);
+        recoverFabricEdges(pixels, mask, pending, regions, width, height);
         mergeLowerLabels(mask, regions, width, height);
     }
     for (let p = 0; p < mask.length; p++) {
