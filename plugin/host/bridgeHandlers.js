@@ -1734,6 +1734,13 @@ export function setupBridge(webviewEl, onReady) {
                 case "retouch.read":
                     result = await retouchHost.read(args[0]);
                     break;
+                case "retouch.previewDialog": {
+                    const { target, stats, settings, reference, label } = args[0];
+                    const sample = await retouchHost.readPreview(target);
+                    result = await require("./retouch/clothPreviewDialog").showPreviewDialog(
+                        { kind: "recolor", sample, stats, settings, reference, label }, "批量调色预览");
+                    break;
+                }
                 case "retouch.apply":
                     result = await retouchHost.place(args[0]);
                     break;

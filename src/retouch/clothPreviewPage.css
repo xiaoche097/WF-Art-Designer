@@ -43,7 +43,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #a5caff; outline-
 }
 .cloth-stage[data-zoom="fit"] { display: grid; place-items: center; }
 .cloth-stage[data-zoom="fit"] .cloth-photo { width: min(100cqw, calc(100cqh * var(--photo-ratio)), var(--photo-width)); }
-.cloth-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cloth-photo canvas, .cloth-photo img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cloth-photo canvas:nth-child(2) { clip-path: inset(0 0 0 var(--split)); }
 .cloth-photo[data-mode="before"] canvas:nth-child(2) { visibility: hidden; }
 .cloth-photo[data-mode="after"] canvas:nth-child(2) { clip-path: none; }
@@ -52,6 +52,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #a5caff; outline-
 .cloth-result-label { left: auto; right: 9px; }
 .cloth-inspector { min-width: 0; overflow: auto; padding: 16px 14px; border-left: 1px solid #323c50; }
 .cloth-inspector h1 { margin: 0 0 15px; font-size: 17px; }
+.cloth-recolor-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+.cloth-recolor-details dt { color: #c1d0e9; }
+.cloth-recolor-details dd { margin: 0; overflow-wrap: anywhere; }
 .wfa-cloth-sliders { display: grid; gap: 8px; min-inline-size: 0; margin: 8px 0; padding: 8px 12px 0; border: 1px solid #444b55; border-radius: 6px; }
 .wfa-cloth-sliders legend { padding-inline: 4px; }
 .wfa-cloth-link { display: flex; align-items: center; gap: 6px; }

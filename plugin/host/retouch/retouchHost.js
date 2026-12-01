@@ -65,6 +65,18 @@ async function read(params) {
   return core.executeAsModal(() => readInsideModal(params), { commandName: 'WF美工助手：读取文档与组蒙版' });
 }
 
+async function readPreview(params) {
+  validateTarget(params);
+  return core.executeAsModal(() => {
+    const doc = documentById(params.docId);
+    if (app.activeDocument?.id !== doc.id || !Number.isInteger(params.revision) ||
+        params.revision !== doc.activeHistoryState?.id) {
+      throw Error('Photoshop 文档已切换或修改，请重新读取原图后打开大图预览');
+    }
+    return readInsideModal(params, 1440);
+  }, { commandName: 'WF美工助手：读取调色大图' });
+}
+
 function validateTarget(params) {
   if (!Number.isSafeInteger(params?.docId) || params.docId <= 0 ||
       !Number.isSafeInteger(params.layerId) || params.layerId <= 0) {
@@ -106,7 +118,7 @@ function readComposite(doc, bounds) {
   return imaging.getPixels({ documentID: doc.id, sourceBounds: bounds, componentSize: 8, colorSpace: 'RGB', colorProfile: 'sRGB IEC61966-2.1', applyAlpha: false });
 }
 
-async function readInsideModal(params) {
+async function readInsideModal(params, maxEdge = 640) {
   const doc = documentById(params.docId);
   const layer = await targetGroup(doc, params.layerId);
   if (typeof imaging.getLayerMask !== 'function') throw Error('此 Photoshop 版本不支持读取图层蒙版');
@@ -119,14 +131,15 @@ async function readInsideModal(params) {
     const bounds = pixels.sourceBounds || full;
     const mb = mask.sourceBounds || full;
     const mi = mask.imageData, pi = pixels.imageData;
-    const rgba = rgbaSample(pi, await pi.getData({ chunky: true }), 640);
+    const rgba = rgbaSample(pi, await pi.getData({ chunky: true }), maxEdge);
     const max = mi.componentSize === 16 ? 65535 : mi.componentSize === 32 ? 1 : 255;
-    const weights = sampleImage(mi, await mi.getData({ chunky: true, fullRange: true }), 640, 1, (bytes, source, out, target) => {
+    const weights = sampleImage(mi, await mi.getData({ chunky: true, fullRange: true }), maxEdge, 1, (bytes, source, out, target) => {
       out[target] = Math.round(Math.max(0, Math.min(1, bytes[source] / max)) * 255);
     });
     if (!weights.data.some(Boolean)) throw Error('目标蒙版没有足够的可用像素，请检查蒙版范围');
     return {
       docId: doc.id, layerId: layer.id, width: rgba.width, height: rgba.height, rgbaB64: toBase64(rgba.data),
+      revision: doc.activeHistoryState?.id,
       selection: bounds,
       bounds: { x: mb.left, y: mb.top, width: mb.right - mb.left, height: mb.bottom - mb.top },
       maskWidth: weights.width, maskHeight: weights.height, weightB64: toBase64(weights.data),
@@ -221,4 +234,4 @@ async function check() {
   }, { commandName: 'WF美工助手：成片质检' });
 }
 
-module.exports = { inspect, read, place, check, toBase64 };
+module.exports = { inspect, read, readPreview, place, check, toBase64 };

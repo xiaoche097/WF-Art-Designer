@@ -3,7 +3,8 @@ import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
 import recolor from "./recolorCore.js";
-import { overlayPreview, readRecolorSample, referenceFromFile } from "./recolorImages.js";
+import { readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
+import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
 import "./RetouchShell.css";
 
 const MODES = [
@@ -98,11 +99,10 @@ function BatchRecolor({ connected }) {
         const timer = setTimeout(() => {
             const identity = { source, stats: currentStats, mode: currentMode, strength: currentStrength };
             try {
-                const { transform } = recolor.buildPipelineMode({ src: source.stats, ref: currentStats }, {
+                const image = renderRecolorPreview(source.image, source.weight, { src: source.stats, ref: currentStats }, {
                     matchMode: currentMode, colorStrength: currentStrength / 100,
                 });
-                setPreview({ ...identity, image: overlayPreview(source.image,
-                    recolor.renderToImageData(source.image, source.weight, transform)) });
+                setPreview({ ...identity, image });
             } catch (error) {
                 setPreview({ ...identity, error: error.message || String(error) });
             }
@@ -154,8 +154,9 @@ function BatchRecolor({ connected }) {
         run("正在读取合成图和蒙版…", async () => {
             clearSource();
             const target = { docId: document.docId, layerId: Number(groupId) };
-            const { image, weight } = readRecolorSample(await invoke("retouch.read", target));
-            setSource({ target, image, weight, stats: recolor.analyzeSource(image, weight) });
+            const sample = await invoke("retouch.read", target);
+            const { image, weight } = readRecolorSample(sample);
+            setSource({ target, revision: sample.revision, image, weight, stats: recolor.analyzeSource(image, weight) });
             notify("已读取原图，可以分析参考图。");
         });
     }
@@ -171,7 +172,7 @@ function BatchRecolor({ connected }) {
                 try {
                     const image = await referenceFromFile(file);
                     added.push({
-                        id: ++nextId.current, image, name: (file.name.replace(/\.[^.]+$/, "").trim() || "新 SKU").slice(0, 160),
+                        id: ++nextId.current, image, file, name: (file.name.replace(/\.[^.]+$/, "").trim() || "新 SKU").slice(0, 160),
                         enabled: true, mode: "mode1", strength: 100, region: null,
                     });
                 } catch (error) { errors.push(`${file.name}：${error.message}`); }
@@ -213,6 +214,22 @@ function BatchRecolor({ connected }) {
 
     function settings(ref) {
         return { matchMode: ref.mode, colorStrength: ref.strength / 100 };
+    }
+
+    function openPreview() {
+        run("正在打开调色大图…", async () => {
+            const { data, width, height } = await referenceFromFile(current.file, 960);
+            const url = await rgbaToBase64PNG(data, width, height);
+            await invoke("retouch.previewDialog", {
+                target: { ...source.target, revision: source.revision },
+                stats: { src: source.stats, ref: current.stats },
+                settings: settings(current),
+                reference: { url, width, height },
+                label: { sku: current.name || "当前 SKU", mode: MODES.find(([id]) => id === current.mode)?.[1],
+                    strength: current.strength },
+            });
+            setNotice(null);
+        });
     }
 
     function apply() {
@@ -295,6 +312,7 @@ function BatchRecolor({ connected }) {
                                     </p>}
                             </figure>
                         </div>
+                        <button type="button" disabled={busy || !comparison?.image} onClick={openPreview}>打开大图预览</button>
                         {current.region && <button type="button" disabled={busy} onClick={() => updateReference(current.id, { region: null, stats: null, message: "", failed: false })}>恢复自动取色</button>}
                     </>}
                     <div className="wfa-retouch-actions">

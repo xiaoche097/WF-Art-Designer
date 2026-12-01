@@ -1,3 +1,5 @@
+import recolor from "./recolorCore.js";
+
 const MAX_EDGE = 640;
 
 function bytesFromBase64(encoded) {
@@ -63,4 +65,9 @@ export function overlayPreview(original, painted) {
         for (let c = 0; c < 3; c++) data[i + c] += (painted.data[i + c] - data[i + c]) * mask;
     }
     return { width: original.width, height: original.height, data };
+}
+
+export function renderRecolorPreview(image, weight, stats, settings) {
+    const { transform } = recolor.buildPipelineMode(stats, settings);
+    return overlayPreview(image, recolor.renderToImageData(image, weight, transform));
 }

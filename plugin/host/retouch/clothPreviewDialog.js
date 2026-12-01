@@ -2,7 +2,10 @@ const { getPreview, validateSettings } = require("./clothHost");
 const { storage } = require("uxp");
 
 async function showClothPreview(args) {
-    const payload = getPreview(args);
+    return showPreviewDialog(getPreview(args), "衣物美化预览", validateSettings);
+}
+
+async function showPreviewDialog(payload, title, validateConfirmation) {
     const fs = storage.localFileSystem;
     const { utf8 } = storage.formats;
     const plugin = await fs.getPluginFolder();
@@ -19,13 +22,13 @@ async function showClothPreview(args) {
         const html = template.replace(placeholder, () =>
             `<script id="cloth-data" type="application/json">${dataJson}</script><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`);
         await entry.write(html, { format: utf8 });
-        return await showWindow(nonce, entry.name);
+        return await showWindow(nonce, entry.name, title, validateConfirmation);
     } finally {
         await entry.delete().catch(error => console.warn("Unable to clear clothing preview", error));
     }
 }
 
-async function showWindow(nonce, name) {
+async function showWindow(nonce, name, title, validateConfirmation) {
     const dialog = document.createElement("dialog");
     dialog.style.cssText = "padding:0;margin:0;width:100%;height:100%;min-width:0;min-height:0;";
     const view = document.createElement("webview");
@@ -37,9 +40,9 @@ async function showWindow(nonce, name) {
         if (data.type === "clothPreview.cancel") {
             closing = true;
             dialog.close("cancel");
-        } else if (data?.type === "clothPreview.confirm") {
+        } else if (data.type === "clothPreview.confirm" && validateConfirmation) {
             try {
-                response = validateSettings(data.settings);
+                response = validateConfirmation(data.settings);
                 closing = true;
                 dialog.close("confirm");
             } catch (error) {
@@ -56,7 +59,7 @@ async function showWindow(nonce, name) {
         const width = Math.max(640, Math.min(1140, (window.screen?.availWidth || 1320) - 100));
         const height = Math.max(480, Math.min(820, (window.screen?.availHeight || 930) - 90));
         const outcome = await dialog.uxpShowModal({
-            title: "衣物美化预览", resize: "both", size: { width, height },
+            title, resize: "both", size: { width, height },
             minSize: { width: 540, height: 420 },
         });
         return outcome === "confirm" ? response : null;
@@ -67,4 +70,4 @@ async function showWindow(nonce, name) {
     }
 }
 
-module.exports = { showClothPreview };
+module.exports = { showClothPreview, showPreviewDialog };
