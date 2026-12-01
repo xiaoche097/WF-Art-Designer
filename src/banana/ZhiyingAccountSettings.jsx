@@ -1,10 +1,12 @@
 import React, { useState } from "react";
 import { RhSecureKeyField } from "../runninghub/ui/RhApiKeySettingsBlock.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES } from "./bananaApi.js";
+import { LIBTV, LIBTV_BASE_URL } from "./libtvApi.js";
 
 export const ZHIYING = "zhiying";
 export const CUSTOM = "custom";
 export const EMPTY_PROFILE = Object.freeze({ name: "", baseUrl: "", apiKey: "", protocol: GEMINI_IMAGES, model: "" });
+export const LIBTV_PROFILE = Object.freeze({ ...EMPTY_PROFILE, id: LIBTV, name: LIBTV, protocol: LIBTV, baseUrl: LIBTV_BASE_URL });
 
 const VISIBLE_MODEL_LIMIT = 60;
 
@@ -13,7 +15,8 @@ function ModelPicker({ value, result, rejected, onSelect, onRefresh }) {
     const [query, setQuery] = useState("");
     const models = result?.models || [];
     const pending = result?.pending === true;
-    const filtered = models.filter((model) => model.toLowerCase().includes(query.trim().toLowerCase()));
+    const nameFor = model => result?.modelNames?.[model] || model;
+    const filtered = models.filter(model => `${model} ${nameFor(model)}`.toLowerCase().includes(query.trim().toLowerCase()));
     const selected = rejected ? "" : value;
 
     const refresh = () => {
@@ -35,7 +38,7 @@ function ModelPicker({ value, result, rejected, onSelect, onRefresh }) {
                 <button type="button" id="zhiying-model-trigger" className="zhiying-model-current"
                     aria-label={selected ? `选择图像模型，当前 ${selected}` : "选择图像模型"} title={selected || undefined}
                     aria-expanded={open} aria-controls="zhiying-model-results" onClick={() => setOpen(!open)}>
-                    {selected || "选择图像模型"}
+                    {selected ? nameFor(selected) : "选择图像模型"}
                 </button>
                 <button type="button" className="zhiying-fetch-models" disabled={pending}
                     aria-controls="zhiying-model-results" onClick={refresh}>
@@ -67,7 +70,7 @@ function ModelPicker({ value, result, rejected, onSelect, onRefresh }) {
                                 {filtered.slice(0, VISIBLE_MODEL_LIMIT).map((model) => (
                                     <li key={model}>
                                         <button type="button" title={model} aria-pressed={model === selected} onClick={() => choose(model)}>
-                                            {model}
+                                            {nameFor(model)}
                                         </button>
                                     </li>
                                 ))}
@@ -90,6 +93,9 @@ function ModelPicker({ value, result, rejected, onSelect, onRefresh }) {
 
 export function ZhiyingAccountSettings({ provider, profile, profiles, onSelect, onAdd, onChange, onRefresh, modelResult, modelRejected }) {
     const builtIn = provider === ZHIYING;
+    const libtv = provider === LIBTV;
+    const custom = !builtIn && !libtv;
+    const keyLabel = profile.protocol === LIBTV ? "访问口令" : "API Key";
     const field = (name) => (event) => onChange(name, event.target.value);
 
     return (
@@ -97,9 +103,10 @@ export function ZhiyingAccountSettings({ provider, profile, profiles, onSelect, 
             <span className="rh-config-label">供应商</span>
             <div className="rh-key-mode-switch" role="group" aria-label="织影供应商">
                 <button type="button" className={`rh-key-mode-btn ${builtIn ? "is-active" : ""}`} aria-pressed={builtIn} onClick={() => onSelect(ZHIYING)}>织影</button>
-                <button type="button" className={`rh-key-mode-btn ${!builtIn ? "is-active" : ""}`} aria-pressed={!builtIn} onClick={() => builtIn && onSelect(profiles[0]?.id || CUSTOM)}>自定义</button>
+                <button type="button" className={`rh-key-mode-btn ${libtv ? "is-active" : ""}`} aria-pressed={libtv} onClick={() => onSelect(LIBTV)}>libtv</button>
+                <button type="button" className={`rh-key-mode-btn ${custom ? "is-active" : ""}`} aria-pressed={custom} onClick={() => !custom && onSelect(profiles[0]?.id || CUSTOM)}>自定义</button>
             </div>
-            {!builtIn && (
+            {custom && (
                 <div className="banana-provider-list">
                     <label className="banana-provider-field">自定义供应商
                         <select value={provider} onChange={(event) => onSelect(event.target.value)}>
@@ -112,20 +119,20 @@ export function ZhiyingAccountSettings({ provider, profile, profiles, onSelect, 
             )}
             {provider !== CUSTOM && (
                 <div className="rh-key-field-card banana-key-card is-active banana-provider-fields">
-                    {!builtIn && <label className="banana-provider-field">供应商名称<input value={profile.name} onChange={field("name")} placeholder="输入供应商名称" /></label>}
+                    {custom && <label className="banana-provider-field">供应商名称<input value={profile.name} onChange={field("name")} placeholder="输入供应商名称" /></label>}
                     <label className="banana-provider-field">API Base URL<input type="url" value={profile.baseUrl} onChange={field("baseUrl")} placeholder="https://api.example.com" /></label>
-                    <div className="banana-provider-field">
+                    {!libtv && <div className="banana-provider-field">
                         <span id="zhiying-protocol-label">接口格式</span>
                         <div className="zhiying-segments" role="group" aria-labelledby="zhiying-protocol-label">
-                            {[[GEMINI_IMAGES, "Gemini 兼容"], [OPENAI_IMAGES, "OpenAI Images 兼容"]].map(([id, label]) => (
+                            {[[GEMINI_IMAGES, "Gemini 兼容"], [OPENAI_IMAGES, "OpenAI Images 兼容"], [LIBTV, "libtv"]].map(([id, label]) => (
                                 <button type="button" key={id} aria-pressed={profile.protocol === id}
                                     onClick={() => onChange("protocol", id)}>{label}</button>
                             ))}
                         </div>
-                    </div>
+                    </div>}
                     <div className="banana-provider-field">
-                        <span>API Key</span>
-                        <RhSecureKeyField value={profile.apiKey} inputLabel="API Key" onValueChange={(value) => onChange("apiKey", value)} placeholder="填写当前供应商的 API Key" />
+                        <span>{keyLabel}</span>
+                        <RhSecureKeyField value={profile.apiKey} inputLabel={keyLabel} onValueChange={(value) => onChange("apiKey", value)} placeholder={`填写当前供应商的 ${keyLabel}`} />
                     </div>
                     <ModelPicker key={provider} value={profile.model} result={modelResult} rejected={modelRejected}
                         onSelect={(model) => onChange("model", model)} onRefresh={onRefresh} />

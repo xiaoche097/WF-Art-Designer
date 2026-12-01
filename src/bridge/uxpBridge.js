@@ -313,6 +313,7 @@ async function fetchDirect(url, opts = {}) {
             method: opts.method || "GET",
             headers: opts.headers || {},
             body: opts.body,
+            ...(opts.redirect === "error" ? { redirect: "error" } : {}),
             ...(controller ? { signal: controller.signal } : {}),
         });
         if (opts.returnBinary) {
@@ -351,9 +352,9 @@ function callNetwork(method, args, signal) {
 
 export async function fetchProxy(url, opts = {}) {
     if (!hasHostEndpoint()) return fetchDirect(url, opts);
-    const { method = "GET", headers = {}, body, returnBinary, timeoutMs, hostTimeoutBufferMs } = opts;
+    const { method = "GET", headers = {}, body, returnBinary, timeoutMs, hostTimeoutBufferMs, redirect } = opts;
     return callNetwork("network.fetch", [url, { method, headers, body, returnBinary, timeoutMs, hostTimeoutBufferMs,
-        cancellable: Boolean(opts.signal) }], opts.signal);
+        ...(redirect === "error" ? { redirect } : {}), cancellable: Boolean(opts.signal) }], opts.signal);
 }
 
 function safeFormFieldName(value) {

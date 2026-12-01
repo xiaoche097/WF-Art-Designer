@@ -2,6 +2,7 @@ import { hostFetch, hostFetchFormDataMultiFiles } from "../bridge/hostNetwork.js
 import { openAiImageSizeFields, readModelImageOptions } from "./imageModelOptions.js";
 import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
+import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
 
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
@@ -18,7 +19,11 @@ export function resolveBananaRunConfig(config) {
     }
 
     const apiKey = String(config?.apiKey || "").trim();
-    if (!apiKey) throw new Error("请先在账户管理中填写 API Key");
+    if (!apiKey) throw new Error(config.protocol === LIBTV ? "请先填写 libtv 访问口令" : "请先在账户管理中填写 API Key");
+    if (config.protocol === LIBTV) {
+        if (url.pathname !== "/") throw new Error("libtv Base URL 只填写主机和端口");
+        return { ...config, baseUrl: url.origin, apiKey, protocol: LIBTV, endpointLabel: url.host };
+    }
     const protocol = config.protocol === OPENAI_IMAGES ? OPENAI_IMAGES : GEMINI_IMAGES;
     const version = protocol === OPENAI_IMAGES ? "/v1" : "/v1beta";
     let baseUrl = url.href.replace(/\/+$/, "");
@@ -80,6 +85,7 @@ async function bananaNetwork(request, signal, { polling = false } = {}) {
 
 export async function fetchBananaModels(config) {
     const checked = resolveBananaRunConfig(config);
+    if (checked.protocol === LIBTV) return fetchLibTvModels(checked);
     const { baseUrl, apiKey, protocol } = checked;
     const start = Date.now();
     const response = await hostFetch(`${baseUrl}/models`, { headers: headers(checked), timeoutMs: 15000 });
@@ -250,9 +256,14 @@ export async function runBananaImage(config, task, imageOrImages) {
     if (!normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
     const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
-    const result = checked.protocol === OPENAI_IMAGES
-        ? await runOpenAi(checked, normalizedTask, images)
-        : await runGemini(checked, normalizedTask, images);
+    let result;
+    if (checked.protocol === LIBTV) {
+        try { result = await runLibTvImage(checked, normalizedTask, images); }
+        catch (error) { error.retryable = false; throw error; }
+    } else {
+        result = checked.protocol === OPENAI_IMAGES ? await runOpenAi(checked, normalizedTask, images)
+            : await runGemini(checked, normalizedTask, images);
+    }
     if (!result.length) throw new Error("供应商未返回图片，请确认使用支持图片输出的模型");
     return result;
 }
@@ -261,11 +272,14 @@ export async function runBananaImageUntilComplete(config, task, images, { onRetr
     const checked = resolveBananaRunConfig(config);
     if (!String(task.prompt || "").trim()) throw new Error("请填写提示词");
     if (!task.model) throw new Error("请在账户管理中填写或选择模型");
+    // A failed or interrupted reply does not establish that libtv rejected the submission.
+    if (checked.protocol === LIBTV) return runBananaImage(checked, task, images);
     return retryBananaOperation(() => runBananaImage(checked, task, images), { signal: task.signal, onRetry, wait });
 }
 
 export async function runBananaVision(config, { model, prompt, images, signal }) {
     const checked = resolveBananaRunConfig(config);
+    if (checked.protocol === LIBTV) throw Error("libtv 当前渠道仅支持图片生成与编辑");
     const gemini = checked.protocol === GEMINI_IMAGES;
     const endpoint = gemini ? `models/${encodeURIComponent(model)}:generateContent` : "chat/completions";
     const body = gemini ? {

@@ -32,7 +32,8 @@ import { bananaCancelled, retryBananaOperation } from "./bananaRetry.js";
 import { readModelImageOptions, resolveModelImageSelection } from "./imageModelOptions.js";
 import { getLibraryCategory, libraryCatalog, libraryCategories } from "../prompt-library/catalog.js";
 import { imageModelKind } from "./imageModelFilter.js";
-import { CUSTOM, EMPTY_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
+import { CUSTOM, EMPTY_PROFILE, LIBTV_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
+import { LIBTV } from "./libtvApi.js";
 import { DEFAULT_BANANA_PROMPT_PRESET_FILES } from "./defaultBananaPromptPresetBundle.js";
 import "../components/WorkPanel/WorkPanel.css";
 import "../components/ImageUpload/ImageUpload.css";
@@ -673,7 +674,8 @@ function BananaHome({ state, actions, libraryUse }) {
         <div ref={paramsMenuRef} className="banana-param-menu banana-param-menu--portal" style={paramMenuStyle}>
             <div className="banana-controls">
                 <CustomSelect label="供应商" value={state.provider} displayValue={state.supplierName} options={state.providerOptions} getItemLabel={(item) => state.providerNames[item]} onChange={actions.setProvider} dropdownPlacement="down" useDropdownPortal />
-                <CustomSelect label="模型" value={activeModel} displayValue={activeModel || (modelOptions.length ? "请选择模型" : "请刷新模型")} options={modelOptions} onChange={actions.setModel} dropdownPlacement="down" useDropdownPortal />
+                <CustomSelect label="模型" value={activeModel} displayValue={state.modelNames[activeModel] || activeModel || (modelOptions.length ? "请选择模型" : "请刷新模型")}
+                    options={modelOptions} getItemLabel={id => state.modelNames[id] || id} onChange={actions.setModel} dropdownPlacement="down" useDropdownPortal />
                 <CustomSelect label="分辨率" value={size} displayValue={size || (sizes.length ? "自动" : defaultImageValue)}
                     options={autoSize ? ["", ...sizes] : sizes}
                     getItemLabel={(value) => value || "自动"} onChange={(value) => actions.setImageOption("size", value)}
@@ -867,7 +869,8 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const [selectedProvider, setProvider] = usePersistedState("banana_provider", ZHIYING);
     const [builtInProfile, setBuiltInProfile] = usePersistedState("banana_zhiying_profile", EMPTY_PROFILE);
     const [savedProviders, setSavedProviders] = usePersistedState("banana_custom_providers", []);
-    const customProfiles = Array.isArray(savedProviders) ? savedProviders : [];
+    const saved = Array.isArray(savedProviders) ? savedProviders : [];
+    const customProfiles = saved.some(item => item.id === LIBTV) ? saved : [LIBTV_PROFILE, ...saved];
     const activeCustom = customProfiles.find((item) => item.id === selectedProvider);
     const provider = activeCustom?.id || (selectedProvider === CUSTOM ? CUSTOM : ZHIYING);
     const profile = provider === ZHIYING ? builtInProfile || EMPTY_PROFILE : activeCustom || EMPTY_PROFILE;
@@ -879,11 +882,16 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const modelResult = cached?.baseUrl === profile.baseUrl && cached?.protocol === profile.protocol && cached?.apiKey === profile.apiKey ? cached : null;
     const models = modelResult?.models || [];
     const optionsByModel = modelResult?.byModel;
+    const modelNames = modelResult?.modelNames || {};
     const refreshing = modelResult?.pending === true;
     const modelRequestSequence = useRef(0);
     const patchProfile = (patch) => {
         if (provider === ZHIYING) setBuiltInProfile(patch);
-        else setSavedProviders((current) => current.map((item) => item.id === provider ? patch(item) : item));
+        else setSavedProviders((current) => {
+            const profiles = Array.isArray(current) ? current : [];
+            if (provider === LIBTV && !profiles.some(item => item.id === LIBTV)) return [...profiles, patch(LIBTV_PROFILE)];
+            return profiles.map((item) => item.id === provider ? patch(item) : item);
+        });
     };
     const updateProfile = (field, value) => patchProfile(current => ({ ...current, [field]: value }));
     const addProvider = () => {
@@ -893,11 +901,11 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     };
     const [previousSize] = usePersistedState("banana_size", "");
     const selectedModel = String(profile.model || "").trim();
-    const modelRejected = !models.includes(selectedModel) &&
+    const modelRejected = profile.protocol !== LIBTV && !models.includes(selectedModel) &&
         (modelResult?.excludedModels?.includes(selectedModel) === true || imageModelKind(selectedModel) === "non-image");
     const modelId = modelRejected ? "" : selectedModel;
     const imageChoice = profile.imageOptionsByModel?.[modelId] ||
-        (profile.protocol !== OPENAI_IMAGES && previousSize ? { size: previousSize } : null);
+        (profile.protocol !== OPENAI_IMAGES && profile.protocol !== LIBTV && previousSize ? { size: previousSize } : null);
     const modelImageOptions = optionsByModel?.[modelId] ?? readModelImageOptions(null, modelId, profile.protocol);
     const { openAiSizeMode } = modelImageOptions;
     const imageSelection = resolveModelImageSelection(modelImageOptions, imageChoice, profile.protocol);
@@ -910,13 +918,15 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     };
     const [concurrency, setConcurrency] = usePersistedState("banana_concurrency", 1);
     const [timeoutSec, setTimeoutSec] = usePersistedState("banana_timeout_sec", 600);
+    const libtvOptions = profile.protocol === LIBTV ? optionsByModel?.[modelId] : undefined;
     const imageRequest = useMemo(() => ({
         model: modelId,
         size: imageSelection.size,
         aspectRatio: imageSelection.aspectRatio,
         openAiSizeMode,
+        libtvOptions,
         timeoutMs: Math.max(60, Number(timeoutSec) || 600) * 1000,
-    }), [modelId, imageSelection.size, imageSelection.aspectRatio, openAiSizeMode, timeoutSec]);
+    }), [modelId, imageSelection.size, imageSelection.aspectRatio, openAiSizeMode, libtvOptions, timeoutSec]);
     useLayoutEffect(() => {
         if (!imageRequestRef) return;
         imageRequestRef.current = { config: profile, task: imageRequest };
@@ -980,7 +990,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         setModelLists((current) => ({
             ...current,
             [provider]: { baseUrl: config.baseUrl, protocol: config.protocol, apiKey: config.apiKey, requestId,
-                models, byModel: optionsByModel, excludedModels: modelResult?.excludedModels, pending: true },
+                models, byModel: optionsByModel, modelNames: modelResult?.modelNames, excludedModels: modelResult?.excludedModels, pending: true },
         }));
         const finish = (patch) => {
             setModelLists((current) => current[provider]?.requestId === requestId
@@ -989,7 +999,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         };
         try {
             const result = await fetchBananaModels(config);
-            finish({ models: result.models, byModel: result.byModel, excludedModels: result.excludedModels });
+            finish({ models: result.models, byModel: result.byModel, modelNames: result.modelNames, excludedModels: result.excludedModels });
             showProbeResult({ ok: true, latencyMs: result.latencyMs, label: result.endpointLabel });
             pushStatus(result.models.length ? `已拉取 ${result.models.length} 个图像模型` : "未识别到图像模型，请检查供应商或手动填写图像模型 ID", 3500);
         } catch (error) {
@@ -997,7 +1007,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             finish({ error: message });
             pushStatus("拉取模型失败：" + message, 6000);
         }
-    }, [config, models, optionsByModel, modelResult?.excludedModels, provider, pushStatus, refreshing, showProbeResult]);
+    }, [config, models, optionsByModel, modelResult?.modelNames, modelResult?.excludedModels, provider, pushStatus, refreshing, showProbeResult]);
 
     const clearCapture = useCallback((slotKey = BANANA_MAIN_IMAGE_SLOT) => {
         const key = slotKey || BANANA_MAIN_IMAGE_SLOT;
@@ -1259,7 +1269,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const retryQueue = useCallback((platform, id) => onRetrySharedPlace ? onRetrySharedPlace(platform, id) : retryPlace(id), [onRetrySharedPlace, retryPlace]);
     let endpointLabel = "未配置";
     try { endpointLabel = new URL(profile.baseUrl).host; } catch {}
-    const state = { provider, modelId, supplierName, providerOptions, providerNames, models, imageSelection, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
+    const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
     const actions = { setProvider, setModel: (value) => updateProfile("model", value), setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, run, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
@@ -1268,7 +1278,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         <div style={{ display: isHome ? "none" : "block", flex: 1, minHeight: 0 }}>
             <div className="banana-settings-wrap">
                 <SettingsCard cardClass="rh-config-card banana-account-card" title="账户管理" defaultOpen>
-                    <ZhiyingAccountSettings provider={provider} profile={profile} profiles={customProfiles}
+                    <ZhiyingAccountSettings provider={provider} profile={profile} profiles={customProfiles.filter(item => item.id !== LIBTV)}
                         onSelect={setProvider} onAdd={addProvider} onChange={updateProfile} onRefresh={refresh}
                         modelResult={modelResult} modelRejected={modelRejected} />
                 </SettingsCard>

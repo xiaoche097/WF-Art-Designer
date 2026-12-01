@@ -1224,6 +1224,7 @@ async function wfArtAssistantHostFetch(reqUrl, opts = {}, requestId) {
     if (opts.cancellable && controller) activeNetworkFetches.set(requestId, controller);
     try {
         const fetchOpts = { method: opts.method || "GET", headers: opts.headers || {}, body: opts.body };
+        if (opts.redirect === "error") fetchOpts.redirect = "error";
         if (controller) fetchOpts.signal = controller.signal;
         return await wfArtAssistantReadFetchResponse(await fetch(reqUrl, fetchOpts), opts.returnBinary === true, opts.cancellable);
     } catch (error) {
