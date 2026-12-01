@@ -3,12 +3,13 @@ import { runBananaImage, resolveBananaRunConfig } from "../banana/bananaApi.js";
 import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { hostFetch } from "../bridge/hostNetwork.js";
 import { composite } from "../../plugin/host/retouch/clothComposite.js";
+import { buildGarmentRelief, isLower, renderTone } from "../../plugin/host/retouch/clothTone.js";
 
 const tools = [
     ["debris", "去毛球与灰尘", "Remove isolated lint, hairs, pills and small dust specks without removing weave, print or seams."],
     ["sweat", "去汗渍", "Remove only localized sweat darkening. Restore nearby fabric color and preserve lighting, seams, folds and texture."],
     ["edge", "衣缘修整", "Tidy wrinkles and irregularities just inside the garment edge. Keep the original silhouette and bordering objects fixed."],
-    ["garment", "AI 衣物精修", "Clean up garment folds and small defects. Preserve weave, material, print, cut and colors. Do not redesign the garment."],
+    ["garment", "AI 去褶重建", "Reconstruct a smooth, naturally lit fabric surface across sleeves, underarms and torso. Remove accidental compression creases. Preserve the broad lighting and cloth volume, the cut, seams, neckline, cuffs, and intentional drape anchored at decorations and fastenings. Match the original fabric and color."],
     ["volume", "裙子蓬松", "Make the skirt look fuller through folds, shading and drape within its original contour. Do not extend its silhouette."],
     ["hem", "裙摆平整", "Smooth the skirt hem and its nearby folds while keeping the existing skirt silhouette fixed."],
     ["shoes", "鞋面去污", "Clean the existing shoes only. Restore the original material, color, details and shoe outlines."],
@@ -23,8 +24,10 @@ function readProfile() {
     return resolveBananaRunConfig(profile);
 }
 
-function regionFor(tool, source, mask) {
+function regionFor(tool, source, mask, upperEnabled, lowerEnabled) {
     if (tool === "shoes") return source.approvedShoes;
+    if (tool === "garment") return mask && Uint8Array.from(mask, (value, p) =>
+        (isLower(source.regions[p]) ? lowerEnabled : upperEnabled) ? value : 0);
     if (tool === "hem" || tool === "volume") return mask && Uint8Array.from(mask, (value, i) =>
         source.regions[i] === 3 || source.regions[i] === 5 ? value : 0);
     if (tool === "edge" && mask) {
@@ -55,8 +58,9 @@ async function generate(tool, frame, mask, profile) {
     const input = new Uint8ClampedArray(pixels.length);
     input.fill(255);
     for (let p = 0; p < mask.length; p++) {
-        if (!mask[p]) continue;
-        input.set(pixels.subarray(p * 4, p * 4 + 4), p * 4);
+        const i = p * 4;
+        if (mask[p]) input.set(pixels.subarray(i, i + 4), i);
+        else if (tool[0] === "garment") input.fill(128, i, i + 3);
     }
     const cutout = document.createElement("canvas");
     put(cutout, input, width, height);
@@ -67,11 +71,12 @@ async function generate(tool, frame, mask, profile) {
     const w = Math.round(width * scale), h = Math.round(height * scale);
     const x = Math.floor((edge - w) / 2), y = Math.floor((edge - h) / 2);
     const context = canvas.getContext("2d");
-    context.fillStyle = "white";
+    const backdrop = tool[0] === "garment" ? "neutral gray" : "white";
+    context.fillStyle = tool[0] === "garment" ? "#808080" : "white";
     context.fillRect(0, 0, edge, edge);
     context.drawImage(cutout, x, y, w, h);
     const [, , task] = tool;
-    const prompt = `Edit the visible target garment or shoes only. ${task} Keep the square canvas, exact framing and pixel alignment. Leave the white space unchanged. Return the whole square canvas without cropping or text.`;
+    const prompt = `Edit the visible target garment or shoes only. ${task} Keep the square canvas, exact framing and pixel alignment. Leave the ${backdrop} background and all blank gaps unchanged. Return the whole square canvas without cropping or text.`;
     const [result] = await runBananaImage(profile, { model: profile.model, prompt, timeoutMs: 120000 },
         { mimeType: "image/png", base64: canvas.toDataURL("image/png").split(",")[1], filename: "cloth.png" });
     let data = result;
@@ -93,8 +98,8 @@ async function generate(tool, frame, mask, profile) {
     return output.getImageData(0, 0, width, height).data;
 }
 
-export function ClothFinishing({ source, mask, disabled, onWrite }) {
-    const [choice, setChoice] = useState(tools[0][0]);
+export function ClothFinishing({ source, mask, settings, disabled, onWrite }) {
+    const [choice, setChoice] = useState("garment");
     const [armed, setArmed] = useState(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -104,12 +109,18 @@ export function ClothFinishing({ source, mask, disabled, onWrite }) {
     const canvas = useRef(null);
     const alive = useRef(true);
     useEffect(() => () => { alive.current = false; }, []);
-    const region = useMemo(() => regionFor(choice, source, mask), [choice, source, mask]);
+    const upperEnabled = settings.upper > 0;
+    const lowerEnabled = settings.lower > 0;
+    const region = useMemo(() => regionFor(choice, source, mask, upperEnabled, lowerEnabled),
+        [choice, source, mask, upperEnabled, lowerEnabled]);
     const activeMask = useMemo(() => generated && Uint8Array.from(generated.region, value => Math.round(value * strength / 100)), [generated, strength]);
     useEffect(() => {
         if (!canvas.current || !generated) return;
         const { width, height, pixels } = source.frame;
-        put(canvas.current, original ? pixels : composite(pixels, generated.pixels, activeMask), width, height);
+        const result = original ? pixels : generated.relief
+            ? renderTone(pixels, width, height, generated.relief, width, height, activeMask, 100)
+            : composite(pixels, generated.pixels, activeMask);
+        put(canvas.current, result, width, height);
     }, [source, generated, activeMask, original]);
 
     async function submit() {
@@ -120,7 +131,12 @@ export function ClothFinishing({ source, mask, disabled, onWrite }) {
         setGenerated(null);
         try {
             const pixels = await generate(tools.find(tool => tool[0] === choice), source.frame, region, profile);
-            if (alive.current) setGenerated({ pixels, region, scope: choice === "shoes" ? "shoes" : "clothing" });
+            if (alive.current) {
+                const frame = source.frame;
+                const relief = choice === "garment"
+                    ? buildGarmentRelief(frame.pixels, pixels, region, frame.width, frame.height, source.regions) : null;
+                setGenerated({ pixels, region, relief, scope: choice === "shoes" ? "shoes" : "clothing" });
+            }
         } catch (problem) {
             if (alive.current) setError(problem.message);
         } finally {
@@ -138,6 +154,7 @@ export function ClothFinishing({ source, mask, disabled, onWrite }) {
             </select>
         </label>
         {!region?.some(Boolean) && <p className="wfa-retouch-hint">当前图未识别到此工具的目标区域。</p>}
+        {choice === "garment" && <p className="wfa-retouch-hint">按上装、下装开关选择区域，用原图布纹合成重建后的光影。</p>}
         {choice === "sweat" && <p className="wfa-retouch-hint">可以先用高级蒙版缩小到汗渍位置。</p>}
         {["volume", "hem", "edge"].includes(choice) && <p className="wfa-retouch-hint">效果限定在原有衣物轮廓内。</p>}
         {!armed && <button type="button" disabled={disabled || busy || !region?.some(Boolean)} onClick={() => {
@@ -158,7 +175,10 @@ export function ClothFinishing({ source, mask, disabled, onWrite }) {
             <canvas ref={canvas} aria-label="局部修复预览" />
             <button className="wfa-retouch-primary" type="button"
                 disabled={disabled || busy || !strength || generated.region !== region}
-                onClick={() => onWrite(generated.pixels, activeMask, generated.scope)}>生成局部修复图层到 Photoshop</button>
+                onClick={() => onWrite(generated.pixels, generated.relief ? generated.region : activeMask, generated.scope,
+                    generated.relief ? { generatedMode: "garmentRelief", generatedStrength: strength } : {})}>
+                生成局部修复图层到 Photoshop
+            </button>
         </>}
         {error && <p role="alert" className="wfa-retouch-notice" data-error>{error}</p>}
     </details>;

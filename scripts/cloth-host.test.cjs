@@ -44,7 +44,7 @@ test("model boundaries and ambiguous pixels remain protected when the mask is en
     }
     assert.ok(result.some((value, i) => value !== rgba[i]));
 });
-const { buildToneField, buildToneBands, combineToneBands, renderTone } = require("../plugin/host/retouch/clothTone");
+const { buildToneField, buildToneBands, buildGarmentRelief, combineToneBands, renderTone } = require("../plugin/host/retouch/clothTone");
 
 test("clothing intensity lifts fold shadows without changing alpha or unmasked pixels", () => {
     const width = 160, height = 100;
@@ -171,6 +171,10 @@ test("wrinkle correction separates print contrast from same-color shading", () =
     const field = combineToneBands(bands, { fine: 100, coarse: 100 }, regions);
     const result = renderTone(rgba, width, height, field, width, height, mask, 100);
     assert.deepEqual(result.subarray(0, 64 * width * 4), rgba.subarray(0, 64 * width * 4));
+    const strongBands = buildToneBands(rgba, mask, width, height, regions, true);
+    const strongField = combineToneBands(strongBands, { fine: 100, coarse: 100 }, regions);
+    const strong = renderTone(rgba, width, height, strongField, width, height, mask, 100);
+    assert.deepEqual(strong.subarray(0, 64 * width * 4), rgba.subarray(0, 64 * width * 4));
     const crease = (100 * width + 160) * 4;
     assert.ok(result[crease] > rgba[crease] + 1, "the same-color crease should lighten");
     assert.ok(result[crease + 4 * width] - result[crease] >= 3, "weave contrast should remain visible");
@@ -193,14 +197,25 @@ test("directional correction treats folds beside an occlusion without flattening
             pixels.set([value + 5, value, value - 5, 255], p * 4);
         }
     }
-    const bands = buildToneBands(pixels, mask, width, height);
-    const field = combineToneBands(bands, { fine: 100, coarse: 100 });
-    const result = renderTone(pixels, width, height, field, width, height, mask, 100);
+    const render = (reconstruct, selected = false) => {
+        const bands = buildToneBands(pixels, mask, width, height, null, reconstruct, selected);
+        const field = combineToneBands(bands, { fine: 100, coarse: 100 });
+        return renderTone(pixels, width, height, field, width, height, mask, 100);
+    };
+    const standard = render(false);
+    const result = render(true);
+    const selected = render(true, true);
     for (const [x, y, minimum] of [[128, 150, 8], [326, 150, 8], [85, 155, 7]]) {
         const i = at(x, y);
-        assert.ok(result[i] - pixels[i] >= minimum);
+        assert.ok(standard[i] - pixels[i] >= minimum);
+        assert.ok(result[i] - pixels[i] >= 2 * minimum);
+        assert.ok(selected[i] - pixels[i] >= minimum);
     }
-    for (const x of [225, 237]) assert.equal(result[at(x, 150)], pixels[at(x, 150)]);
+    assert.ok(result[at(128, 150)] - pixels[at(128, 150)] >= 20, "the reconstruction should also reduce residual fine folds");
+    for (const x of [225, 237]) {
+        assert.equal(result[at(x, 150)], pixels[at(x, 150)]);
+        assert.equal(selected[at(x, 150)], pixels[at(x, 150)]);
+    }
     assert.ok(result[at(128, 151)] - result[at(128, 150)] >= 3);
     for (let p = 0; p < mask.length; p++) {
         const i = p * 4;
@@ -216,6 +231,34 @@ test("P0 compositor preserves source alpha, hidden RGB and all unmasked bytes", 
     assert.deepEqual(constrainMask(Uint8Array.of(255, 255, 255, 90), original, [
         Uint8Array.of(255, 127, 255, 0), Uint8Array.of(0, 128, 255, 255),
     ]), Uint8Array.of(0, 127, 0, 0));
+});
+
+test("AI relief uses the clean candidate's fold lighting and retains original fabric texture and color", () => {
+    const width = 240, height = 100;
+    const mask = new Uint8Array(width * height);
+    const original = new Uint8Array(mask.length * 4);
+    const candidate = new Uint8Array(original.length);
+    for (let p = 0; p < mask.length; p++) {
+        const x = p % width, y = Math.floor(p / width);
+        const i = p * 4;
+        mask[p] = x > 10 && x < 230 ? 255 : 0;
+        const form = 150 + Math.round(30 * Math.tanh((x - 60) / 34));
+        const wrinkle = Math.round(36 * Math.exp(-((x - 150) ** 2) / 45));
+        const value = form - wrinkle + 4 * (y % 2);
+        original.set([value + 10, value, value - 9, 255], i);
+        candidate.set([form + 6, form + 6, form + 6, 255], i);
+    }
+    const field = buildGarmentRelief(original, candidate, mask, width, height);
+    const result = renderTone(original, width, height, field, width, height, mask, 100);
+    const fold = (50 * width + 150) * 4;
+    const shadow = (50 * width + 60) * 4;
+    assert.ok(result[fold] > original[fold] + 10);
+    assert.equal(result[fold] - result[fold + 1], 10);
+    assert.ok(result[fold + width * 4] - result[fold] >= 3);
+    assert.equal(result[shadow], original[shadow]);
+    for (let p = 0; p < mask.length; p++) {
+        if (!mask[p]) assert.deepEqual(result.subarray(p * 4, p * 4 + 4), original.subarray(p * 4, p * 4 + 4));
+    }
 });
 
 test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", async () => {
@@ -344,9 +387,21 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
     const detailed = host.getPreview({ id: revised.id, fromPhotoshop: true, settings });
     assert.equal(detailed.width, 8);
     assert.deepEqual(detailed.settings, { upper: 100, lower: 100, ...settings });
+    assert.equal(detailed.fromPhotoshop, true);
+    const protectedBrush = Buffer.from(revised.constraint, "base64");
+    protectedBrush[3 * 8 + 3] = 0;
+    const brushed = host.getPreview({ id: revised.id, fromPhotoshop: true, mask: protectedBrush.toString("base64"), settings });
+    assert.equal(brushed.analysisMask, revised.constraint);
+    assert.equal(Buffer.from(brushed.mask, "base64")[3 * 8 + 3], 0);
     assert.equal(resultLayers.length, beforeCount);
     await host.apply({ id: revised.id, fromPhotoshop: true, settings });
     assert.equal(resultLayers.at(-1).name, "衣物美化 · 细褶 100 粗褶 80");
+    const strong = await host.read({ docId: copy.docId, layerId: target.id });
+    const strongSettings = { ...settings, reconstruct: true };
+    assert.equal(host.getPreview({ id: strong.id, fromPhotoshop: true, settings: strongSettings }).settings.reconstruct, true);
+    assert.throws(() => host.validateSettings({ ...settings, reconstruct: "true" }), /强去褶/);
+    await host.apply({ id: strong.id, fromPhotoshop: true, settings: strongSettings });
+    assert.equal(resultLayers.at(-1).name, "衣物美化 · 强去褶 · 细褶 100 粗褶 80");
     const separated = await host.read({ docId: copy.docId, layerId: target.id });
     const regions = Buffer.from(Uint8Array.from({ length: 64 }, (_, p) => p % 8 < 4 ? 1 : 2)).toString("base64");
     await host.apply({ id: separated.id, fromPhotoshop: true, regions, settings: { upper: 100, lower: 0, ...settings } });
@@ -366,6 +421,8 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
     assert.equal(splitPreview.analysisMask, scope.clothing);
     assert.equal(splitPreview.mask, editedMask.toString("base64"));
     assert.throws(() => host.validateSettings({ ...splitSettings, lowerCoarse: 101 }), /强度/);
+    await assert.rejects(host.apply({ id: scoped.id, mask: proposed, scope: "clothing", settings,
+        generatedMode: "garmentRelief", generatedStrength: 40 }), /重建设置/);
     const generated = Buffer.alloc(64 * 4, 255).toString("base64");
     await host.apply({ id: scoped.id, mask: proposed, generated, scope: "clothing", settings });
     for (let p = 0; p < 64; p++) {
@@ -373,6 +430,15 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
         assert.equal(writeMask.imageData.data[p], 0);
         assert.deepEqual(writePixels.imageData.data.slice(p * 4, p * 4 + 4), new Uint8Array(4));
     }
+    const reliefSource = await host.read({ docId: copy.docId, layerId: target.id });
+    host.registerScope({ id: reliefSource.id, mask: proposed, regions: targetLabels });
+    const smoothCandidate = Buffer.from(rgba);
+    smoothCandidate.set([124, 124, 124, 255], (3 * 8 + 3) * 4);
+    await host.apply({ id: reliefSource.id, mask: proposed, scope: "clothing", settings,
+        generated: smoothCandidate.toString("base64"), generatedMode: "garmentRelief", generatedStrength: 50 });
+    assert.equal(resultLayers.at(-1).name, "衣物去褶重建 · AI");
+    assert.equal(writeMask.imageData.data[3 * 8 + 3], 64);
+    assert.equal(writeMask.imageData.data[3 * 8 + 2], 0);
     mock.app.activeDocument = doc;
     doc.mode = "rgb";
     doc.bitsPerChannel = 8;

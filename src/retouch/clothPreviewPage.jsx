@@ -29,8 +29,9 @@ function Workspace({ frame }) {
     const result = useRef(null);
     const maskCanvas = useRef(null);
     const isolateRegions = frame.isolateRegions || settings.lowerFine !== undefined;
-    const bands = useMemo(() => buildToneBands(pixels, analysisMask, width, height, isolateRegions ? regions : null),
-        [pixels, analysisMask, width, height, regions, isolateRegions]);
+    const bands = useMemo(() =>
+        buildToneBands(pixels, analysisMask, width, height, isolateRegions ? regions : null, settings.reconstruct, frame.fromPhotoshop),
+        [pixels, analysisMask, width, height, regions, isolateRegions, settings.reconstruct, frame.fromPhotoshop]);
     const parts = useMemo(() => getClothParts(mask, regions), [mask, regions]);
 
     useLayoutEffect(() => draw(original.current, pixels, width, height), [pixels, width, height]);
@@ -95,7 +96,7 @@ function Workspace({ frame }) {
             <ClothSliders settings={settings} parts={parts} onChange={setSettings} />
             <label className="cloth-mask-toggle"><input type="checkbox" checked={showMask}
                 onChange={event => setShowMask(event.target.checked)} />查看衣物识别区域</label>
-            {showMask && <p className="cloth-mask-key">蓝色为上装或连衣裙，橙色为下装。</p>}
+            {showMask && !frame.fromPhotoshop && <p className="cloth-mask-key">蓝色为上装或连衣裙，橙色为下装。</p>}
             {mode === "split" && <label className="wfa-cloth-strength">
                 <span>对比分界 <output>{split}%</output></span>
                 <input aria-label="对比分界" type="range" min="0" max="100" value={split}

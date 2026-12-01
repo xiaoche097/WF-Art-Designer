@@ -1,6 +1,6 @@
 const { app, action, core, imaging, constants } = require("photoshop");
 const { constrainMask, resizeMask, insideGarment } = require("./clothComposite");
-const { buildToneField, buildToneBands, combineToneBands, renderTone, hasToneEffect, isLower } = require("./clothTone");
+const { buildToneField, buildToneBands, buildGarmentRelief, combineToneBands, renderTone, hasToneEffect, isLower } = require("./clothTone");
 const { toBase64 } = require("./retouchHost");
 
 const PROFILE = "sRGB IEC61966-2.1";
@@ -65,7 +65,8 @@ async function availableMasks(doc) {
 async function describeDocument(doc) {
     const format = documentFormat(doc);
     return { docId: doc.id, title: doc.title, format, width: doc.width, height: doc.height,
-        masks: format.ready ? await availableMasks(doc) : [], hasSelection: Boolean(doc.selection.bounds) };
+        masks: format.ready ? await availableMasks(doc) : [], hasSelection: Boolean(doc.selection.bounds),
+        activeLayerId: doc.activeLayers?.[0]?.id ?? null };
 }
 
 async function inspect() {
@@ -269,13 +270,15 @@ function protectedMask(source, mask, scope) {
 
 function validateSettings(settings) {
     if (!settings) throw Error("缺少衣物美化设置");
-    const { upper = 100, lower = 100, fine, coarse, lowerFine, lowerCoarse } = settings;
+    const { upper = 100, lower = 100, fine, coarse, lowerFine, lowerCoarse, reconstruct } = settings;
     const separate = lowerFine !== undefined || lowerCoarse !== undefined;
     const values = separate ? [upper, lower, fine, coarse, lowerFine, lowerCoarse] : [upper, lower, fine, coarse];
     if (!values.every(value => Number.isInteger(value) && value >= 0 && value <= 100)) {
         throw Error("衣物美化强度必须为 0 到 100");
     }
-    return separate ? { upper, lower, fine, coarse, lowerFine, lowerCoarse } : { upper, lower, fine, coarse };
+    if (reconstruct !== undefined && typeof reconstruct !== "boolean") throw Error("无效的强去褶设置");
+    return { upper, lower, fine, coarse, ...(separate ? { lowerFine, lowerCoarse } : {}),
+        ...(reconstruct ? { reconstruct: true } : {}) };
 }
 
 function detailedPreview(source, previewMask = null) {
@@ -296,23 +299,30 @@ function getPreview({ id, mask, regions, fromPhotoshop, settings, scope }) {
     const { frame, mask: detailedMask } = detailedPreview(source, previewMask);
     const regionMap = scope ? source.scope.labels : regions == null ? null : decodeMask(regions, source.preview.w * source.preview.h);
     const labels = regionMap && resizeMask(regionMap, source.preview.w, source.preview.h, frame.w, frame.h);
-    const analysisMask = scope === "clothing" ? detailedPreview(source, source.scope.clothing).mask : null;
+    const analysisMask = scope === "clothing" ? detailedPreview(source, source.scope.clothing).mask
+        : fromPhotoshop ? detailedPreview(source).mask : null;
     return { width: frame.w, height: frame.h, originalWidth: source.width, originalHeight: source.height,
         rgba: toBase64(frame.bytes), mask: toBase64(detailedMask), regions: labels ? toBase64(labels) : null,
         analysisMask: analysisMask ? toBase64(analysisMask) : null,
+        fromPhotoshop: Boolean(fromPhotoshop),
         isolateRegions: scope === "clothing",
         settings: validateSettings(settings) };
 }
 
-async function apply({ id, mask, regions, fromPhotoshop, strength, settings, scope, generated }) {
+async function apply({ id, mask, regions, fromPhotoshop, strength, settings, scope, generated, generatedMode, generatedStrength }) {
     return core.executeAsModal(async ({ hostControl }) => {
         const { doc, source } = requireCurrent(id);
         const { rgba, width, height, bounds, limit, preview } = source;
         const controls = settings !== undefined ? validateSettings(settings) : null;
         const retouch = controls || strength !== undefined;
+        const garmentRelief = generatedMode === "garmentRelief";
         if (scope && !controls) throw Error("缺少局部修饰设置");
         if (!controls && retouch && (!Number.isInteger(strength) || strength < 1 || strength > 100)) throw Error("美化强度必须为 1 到 100");
         if (generated && !scope) throw Error("生成结果缺少已确认的衣物区域");
+        if (generatedMode !== undefined && (!garmentRelief || !generated || scope !== "clothing" ||
+            !Number.isInteger(generatedStrength) || generatedStrength < 1 || generatedStrength > 100)) {
+            throw Error("无效的衣物重建设置");
+        }
         if (scope === "shoes" && !generated) throw Error("鞋区仅用于独立鞋面修复");
         if (controls && !generated && !hasToneEffect(controls, false) && !hasToneEffect(controls, true)) {
             throw Error("请先调整细褶或粗褶强度");
@@ -322,6 +332,13 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
             ? resizeMask(limit, width, height, preview.w, preview.h)
             : decodeMask(mask, preview.w * preview.h);
         const previewRegions = scope ? source.scope.labels : regions == null ? null : decodeMask(regions, preview.w * preview.h);
+        const candidate = generated ? decodeMask(generated, preview.w * preview.h * 4) : null;
+        if (garmentRelief) {
+            for (let p = 0; p < previewMask.length; p++) {
+                const enabled = isLower(previewRegions[p]) ? controls.lower : controls.upper;
+                if (!enabled || candidate[p * 4 + 3] !== 255) previewMask[p] = 0;
+            }
+        }
         const outputMask = !scope && fromPhotoshop && mask == null
             ? new Uint8Array(limit)
             : constrainMask(resizeMask(previewMask, preview.w, preview.h, width, height), rgba, [limit]);
@@ -336,8 +353,11 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
         }
         if (!outputMask.some(Boolean)) throw Error("蒙版为空，没有可写入的区域");
         let pixelData = rgba;
-        if (generated) {
-            const candidate = decodeMask(generated, preview.w * preview.h * 4);
+        if (garmentRelief) {
+            const field = buildGarmentRelief(preview.bytes, candidate, previewMask, preview.w, preview.h, previewRegions);
+            for (let p = 0; p < outputMask.length; p++) outputMask[p] = Math.round(outputMask[p] * generatedStrength / 100);
+            pixelData = renderTone(rgba, width, height, field, preview.w, preview.h, outputMask, 100, false);
+        } else if (candidate) {
             pixelData = new Uint8Array(rgba);
             for (let y = 0, p = 0; y < height; y++) {
                 const row = Math.floor((y + .5) * preview.h / height) * preview.w;
@@ -349,11 +369,12 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
                 }
             }
         } else if (controls) {
-            const analysisMask = scope === "clothing" ? source.scope.clothing : mask == null && fromPhotoshop ? null : previewMask;
+            const analysisMask = scope === "clothing" ? source.scope.clothing : fromPhotoshop ? null : previewMask;
             const { frame, mask: detailedMask } = detailedPreview(source, analysisMask);
             const labels = previewRegions && resizeMask(previewRegions, preview.w, preview.h, frame.w, frame.h);
             const analysisRegions = scope === "clothing" || controls.lowerFine !== undefined ? labels : null;
-            const field = combineToneBands(buildToneBands(frame.bytes, detailedMask, frame.w, frame.h, analysisRegions), controls, labels);
+            const field = combineToneBands(
+                buildToneBands(frame.bytes, detailedMask, frame.w, frame.h, analysisRegions, controls.reconstruct, fromPhotoshop), controls, labels);
             pixelData = renderTone(rgba, width, height, field, frame.w, frame.h, outputMask, 100, false);
         } else if (retouch) {
             const previewLimit = resizeMask(limit, width, height, preview.w, preview.h);
@@ -361,9 +382,10 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
             pixelData = renderTone(rgba, width, height, field, preview.w, preview.h, outputMask, strength, false);
         }
         if (retouch && pixelData.every((value, index) => value === rgba[index])) throw Error("当前区域或强度没有可见变化，请调整强度或蒙版");
-        const name = generated ? (scope === "shoes" ? "鞋面修复 · AI" : "衣物精修 · AI")
-            : controls?.lowerFine !== undefined ? `衣物美化 · 上 ${controls.fine}/${controls.coarse} · 下 ${controls.lowerFine}/${controls.lowerCoarse}`
-            : controls ? `衣物美化 · 细褶 ${controls.fine} 粗褶 ${controls.coarse}`
+        const title = controls?.reconstruct ? "衣物美化 · 强去褶" : "衣物美化";
+        const name = generated ? (garmentRelief ? "衣物去褶重建 · AI" : scope === "shoes" ? "鞋面修复 · AI" : "衣物精修 · AI")
+            : controls?.lowerFine !== undefined ? `${title} · 上 ${controls.fine}/${controls.coarse} · 下 ${controls.lowerFine}/${controls.lowerCoarse}`
+            : controls ? `${title} · 细褶 ${controls.fine} 粗褶 ${controls.coarse}`
             : retouch ? `衣物美化 · ${strength}%` : "衣物美化 · 分割副本";
         const history = await hostControl.suspendHistory({ documentID: doc.id, name });
         let success = false, frame, gray;

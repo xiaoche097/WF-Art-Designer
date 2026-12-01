@@ -30,6 +30,11 @@ export function ClothSliders({ settings, onChange, disabled, parts }) {
     if (separate && parts.lower) groups.push(["下装", "lower", "lowerFine", "lowerCoarse"]);
 
     return <>
+        <label className="wfa-cloth-link">
+            <input type="checkbox" checked={Boolean(settings.reconstruct)} disabled={disabled}
+                onChange={event => onChange({ ...settings, reconstruct: event.currentTarget.checked })} />
+            强去褶
+        </label>
         {top && parts.lower && <label className="wfa-cloth-link">
             <input type="checkbox" checked={!separate} disabled={disabled} onChange={event => {
                 if (event.currentTarget.checked) {

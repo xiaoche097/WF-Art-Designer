@@ -53,7 +53,26 @@ function isLower(region) {
     return region === 2 || region === 5;
 }
 
-function buildToneBands(rgba, mask, width, height, regions) {
+function buildToneBands(rgba, mask, width, height, regions, reconstruct = false, selected = false) {
+    const bands = analyzeToneBands(rgba, mask, width, height, regions, reconstruct, selected);
+    if (!reconstruct) return bands;
+
+    // Fit the residual folds on a temporary reconstruction. Keep the source
+    // pixels for final compositing so their weave is never repeatedly filtered.
+    for (let pass = 0; pass < 2; pass++) {
+        const current = combineToneBands(bands, { fine: 100, coarse: 100 });
+        const surface = renderTone(rgba, width, height, current, width, height, mask, 100);
+        const residual = analyzeToneBands(surface, mask, width, height, regions, true, selected);
+        for (let p = 0; p < mask.length; p++) {
+            if (bands.hardEdges[p]) continue;
+            bands.fine[p] += residual.fine[p] * .8;
+            bands.coarse[p] += residual.coarse[p] * .8;
+        }
+    }
+    return bands;
+}
+
+function analyzeToneBands(rgba, mask, width, height, regions, reconstruct, selected) {
     const brightness = new Float32Array(mask.length);
     const horizontal = new Float32Array(mask.length);
     const vertical = new Float32Array(mask.length);
@@ -85,12 +104,14 @@ function buildToneBands(rgba, mask, width, height, regions) {
     const fine = new Float32Array(mask.length);
     const coarse = new Float32Array(mask.length);
     const reach = new Uint16Array(mask.length);
-    const fineRadius = Math.max(3, Math.round(edge * .006));
-    const coarseRadius = Math.max(fineRadius + 2, Math.round(edge * .021));
+    const fineRadius = Math.max(3, Math.round(edge * (reconstruct ? .008 : .006)));
+    const coarseRadius = Math.max(fineRadius + 2, Math.round(edge * (reconstruct ? selected ? .043 : .032 : .021)));
     const analysis = { texture, detail, horizontal, vertical, width, height, reach, fine, coarse };
     for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
         const length = Math.hypot(dx, dy);
-        measureFolds(analysis, dx, dy, Math.max(2, Math.round(fineRadius / length)), Math.round(coarseRadius / length));
+        const large = Math.round(coarseRadius / length);
+        const medium = reconstruct && selected ? Math.round(large * .60) : 0;
+        measureFolds(analysis, dx, dy, Math.max(2, Math.round(fineRadius / length)), large, medium);
     }
     for (let p = 0; p < mask.length; p++) {
         const fabricWeight = 1 - Math.min(.78, edgeDensity[p] * 8);
@@ -98,19 +119,33 @@ function buildToneBands(rgba, mask, width, height, regions) {
         const broadFold = broad[p] - detail[p];
         const broadOnly = fine[p] * coarse[p] > 0
             ? Math.sign(coarse[p]) * Math.max(0, Math.abs(coarse[p]) - Math.abs(fine[p])) : coarse[p];
-        fine[p] = fabricWeight * foldCorrection(narrowFold, fine[p], .68, .4, 24);
-        coarse[p] = fabricWeight * foldCorrection(broadFold, broadOnly, .37, .22, 26);
+        if (reconstruct) {
+            const protection = hardEdges[p] ? 0 : fabricWeight ** 2;
+            fine[p] = protection * reconstructFold(narrowFold, fine[p], 28, selected);
+            coarse[p] = protection * reconstructFold(broadFold, broadOnly, 34, selected);
+        } else {
+            fine[p] = fabricWeight * foldCorrection(narrowFold, fine[p], .68, .4, 24);
+            coarse[p] = fabricWeight * foldCorrection(broadFold, broadOnly, .37, .22, 26);
+        }
     }
-    const feather = Math.max(1, edge * .0017);
-    return {
+    const featherScale = !reconstruct ? .0017 : selected ? .006 : .004;
+    const feather = Math.max(1, edge * featherScale);
+    const bands = {
         fine: smoothTone(fine, width, height, horizontal, vertical, feather),
         coarse: smoothTone(coarse, width, height, horizontal, vertical, feather),
     };
+    if (reconstruct) {
+        bands.hardEdges = hardEdges;
+        for (let p = 0; p < mask.length; p++) {
+            if (hardEdges[p]) bands.fine[p] = bands.coarse[p] = 0;
+        }
+    }
+    return bands;
 }
 
 // Measure a ridge or valley across the fold. Both flanks must be reachable
 // within the garment, and a one-sided light transition does not form a fold.
-function measureFolds({ texture, detail, horizontal, vertical, width, height, reach, fine, coarse }, dx, dy, small, large) {
+function measureFolds({ texture, detail, horizontal, vertical, width, height, reach, fine, coarse }, dx, dy, small, large, medium) {
     const step = dx + dy * width;
     function connected(p, q) {
         if (!dy) return horizontal[p] >= .22;
@@ -137,7 +172,9 @@ function measureFolds({ texture, detail, horizontal, vertical, width, height, re
             const narrow = pairedContrast(texture, p, step, left, right, small);
             const broad = pairedContrast(detail, p, step, left, right, large);
             if (Math.abs(narrow) > Math.abs(fine[p])) fine[p] = narrow;
-            if (Math.abs(broad) > Math.abs(coarse[p])) coarse[p] = broad;
+            const middle = medium ? pairedContrast(detail, p, step, left, right, medium) : 0;
+            const fold = Math.abs(middle) > Math.abs(broad) ? middle : broad;
+            if (Math.abs(fold) > Math.abs(coarse[p])) coarse[p] = fold;
         }
     }
 }
@@ -164,6 +201,19 @@ function foldCorrection(band, directional, lift, lower, maximum) {
     // One-sided lighting transitions keep most of their original contrast.
     return band > 0 ? Math.min(maximum, band * (lift + .20 * evidence + .24 * deep)) :
         Math.max(-14, band * lower * (.72 + .28 * evidence));
+}
+
+function reconstructFold(band, directional, maximum, selected) {
+    // The paired flanks estimate what the underlying illumination would be
+    // without the crease. The tone band rejects inconsistent estimates and
+    // caps their influence where the surrounding fabric is not well matched.
+    if (band * directional <= 0) return 0;
+    const contrast = Math.abs(directional);
+    const confidence = Math.min(1, Math.max(0, (contrast - 2) / 7));
+    const amount = selected
+        ? Math.min(contrast * 1.40, Math.max(Math.abs(band) * 4.1, contrast * .55), maximum)
+        : Math.min(contrast * 1.06, Math.abs(band) * 3.65, maximum);
+    return Math.sign(band) * confidence * amount * (band > 0 ? 1 : .86);
 }
 
 function toneAffinity(p, q, rgba, mask, brightness, regions, hardEdges) {
@@ -203,6 +253,41 @@ function smoothTone(values, width, height, horizontal, vertical, scale) {
 
 function luminance(rgba, i) {
     return rgba[i] * .2126 + rgba[i + 1] * .7152 + rgba[i + 2] * .0722;
+}
+
+function buildGarmentRelief(original, candidate, mask, width, height, regions) {
+    if (mask.length !== width * height || original.length !== mask.length * 4 || candidate.length !== original.length) {
+        throw Error("衣物重建尺寸不匹配");
+    }
+    const usable = mask.map((weight, p) => candidate[p * 4 + 3] === 255 && original[p * 4 + 3] === 255 ? weight : 0);
+    const brightness = new Float32Array(mask.length);
+    const delta = new Float32Array(mask.length);
+    const hardEdges = new Float32Array(mask.length);
+    const horizontal = new Float32Array(mask.length);
+    const vertical = new Float32Array(mask.length);
+    for (let p = 0; p < mask.length; p++) {
+        if (!usable[p]) continue;
+        const i = p * 4;
+        brightness[p] = luminance(original, i);
+        delta[p] = Math.max(-54, Math.min(54, luminance(candidate, i) - brightness[p]));
+    }
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            if (!usable[p]) continue;
+            if (x) horizontal[p] = toneAffinity(p, p - 1, original, usable, brightness, regions, hardEdges);
+            if (y) vertical[p] = toneAffinity(p, p - width, original, usable, brightness, regions, hardEdges);
+        }
+    }
+    const edge = Math.max(width, height);
+    const density = boxBlur(hardEdges, width, height, Math.max(2, Math.round(edge * .012)));
+    const surface = smoothTone(delta, width, height, horizontal, vertical, Math.max(2.2, edge * .0045));
+    const illumination = smoothTone(surface, width, height, horizontal, vertical, Math.max(4, edge * .062));
+    for (let p = 0; p < mask.length; p++) {
+        // Keep the original microtexture, large-scale light and sharp structural edges.
+        const protection = !usable[p] || hardEdges[p] ? 0 : Math.max(0, 1 - density[p] * 10);
+        delta[p] = protection * Math.max(-42, Math.min(42, surface[p] - illumination[p]));
+    }
+    return delta;
 }
 
 function hasToneEffect(settings, lower) {
@@ -256,4 +341,4 @@ function renderTone(rgba, width, height, field, fieldWidth, fieldHeight, mask, s
     return output;
 }
 
-module.exports = { buildToneField, buildToneBands, combineToneBands, renderTone, hasToneEffect, isLower };
+module.exports = { buildToneField, buildToneBands, buildGarmentRelief, combineToneBands, renderTone, hasToneEffect, isLower };

@@ -71,8 +71,9 @@ export function ClothTool({ connected }) {
     const mask = draft || edit?.mask;
     const parts = useMemo(() => getClothParts(edit?.mask, edit?.regions), [edit]);
     const bands = useMemo(() => source?.approvedClothing
-        ? buildToneBands(source.frame.pixels, source.approvedClothing, source.frame.width, source.frame.height, source.regions)
-        : null, [source]);
+        ? buildToneBands(source.frame.pixels, source.approvedClothing, source.frame.width, source.frame.height,
+            source.regions, settings.reconstruct, source.fromPhotoshop)
+        : null, [source, settings.reconstruct]);
     const field = useMemo(() => bands && combineToneBands(bands, settings, source.regions), [bands, settings, source]);
     const pixels = useMemo(() => {
         if (!source) return null;
@@ -107,7 +108,10 @@ export function ClothTool({ connected }) {
         stroke.current = null;
     }
 
-    async function readPhoto(scanned, selectedLayer = null) {
+    async function readPhoto(scanned, selectedLayer = null, fromPhotoshop = false) {
+        if (fromPhotoshop && !scanned.hasSelection && selectedLayer === null) {
+            throw Error("请在 Photoshop 中选中要去褶的布面，或选中带有启用像素蒙版的图层。");
+        }
         setSource(null);
         resetEdits();
         let target = scanned;
@@ -121,9 +125,19 @@ export function ClothTool({ connected }) {
         const result = await invoke("cloth.read", { docId: target.docId, layerId: selectedLayer });
         const next = {
             ...result,
+            fromPhotoshop,
             frame: { width: result.previewWidth, height: result.previewHeight, pixels: decode(result.rgba) },
             limit: decode(result.constraint),
         };
+        if (fromPhotoshop) {
+            if (!next.hasMask) throw Error("请先在 Photoshop 中选中要去褶的布面，或选择像素蒙版。");
+            if (!next.limit.some(Boolean)) throw Error("当前选区太细，无法在预览中分析。请框选更完整的布面。");
+            setSource({ ...next, approvedClothing: next.limit, regions: null });
+            setEdit({ mask: next.limit, regions: null });
+            setSettings(previous => ({ ...DEFAULT_CLOTH_SETTINGS, fine: previous.fine, coarse: previous.coarse, reconstruct: true }));
+            notify(null);
+            return;
+        }
         setSource(next);
         notify("正在识别衣物…");
         try {
@@ -157,8 +171,13 @@ export function ClothTool({ connected }) {
         });
     }
 
-    function readCurrent() {
-        run("正在读取 Photoshop 文档…", async () => readPhoto(await invoke("cloth.inspect")));
+    function readCurrent(fromPhotoshop = false) {
+        run("正在读取 Photoshop 文档…", async () => {
+            const scanned = await invoke("cloth.inspect");
+            const activeMask = fromPhotoshop && !scanned.hasSelection &&
+                scanned.masks.find(item => item.id === scanned.activeLayerId);
+            await readPhoto(scanned, activeMask ? activeMask.id : null, fromPhotoshop);
+        });
     }
 
     function changeMask(next) {
@@ -222,6 +241,10 @@ export function ClothTool({ connected }) {
     };
 
     function getRequest() {
+        if (source.fromPhotoshop) return {
+            id: source.id, fromPhotoshop: true,
+            mask: edit.mask === source.approvedClothing ? null : encode(edit.mask), settings,
+        };
         return { id: source.id, mask: encode(edit.mask), scope: "clothing",
             regions: encode(source.regions), settings };
     }
@@ -256,7 +279,8 @@ export function ClothTool({ connected }) {
         </div>
         <div className="wfa-retouch-actions">
             <button type="button" disabled={!connected || busy} onClick={chooseImage}>导入图片</button>
-            <button type="button" disabled={!connected || busy} onClick={readCurrent}>读取当前文档</button>
+            <button type="button" disabled={!connected || busy} onClick={() => readCurrent()}>读取当前文档</button>
+            <button type="button" disabled={!connected || busy} onClick={() => readCurrent(true)}>选区去褶</button>
         </div>
         {source && <>
             <ClothSliders settings={settings} parts={parts} disabled={!edit || busy || applied}
@@ -273,7 +297,8 @@ export function ClothTool({ connected }) {
             </div>
             <div className="wfa-retouch-actions">
                 {edit && <button type="button" aria-pressed={showMask} onClick={() => setShowMask(value => !value)}>
-                    {showMask ? "隐藏衣物范围" : "查看衣物范围"}
+                    {source.fromPhotoshop ? (showMask ? "隐藏选区" : "查看选区")
+                        : (showMask ? "隐藏衣物范围" : "查看衣物范围")}
                 </button>}
                 {!applied && edit && <button type="button" disabled={busy || Boolean(draft)} aria-pressed={brush === "erase"}
                     onClick={() => { setBrush(brush === "erase" ? null : "erase"); setShowOriginal(false); }}>
@@ -291,10 +316,10 @@ export function ClothTool({ connected }) {
             </div>}
             <Preview frame={source.frame} pixels={pixels} overlay={showMask && mask}
                 interactive={Boolean(brush && !applied)} handlers={handlers} />
-            {!!source.approvedClothing && <ClothFinishing key={source.id} source={source} mask={edit?.mask}
-                disabled={busy || applied} onWrite={(candidate, area, scope) =>
+            {!!source.approvedClothing && !source.fromPhotoshop && <ClothFinishing key={source.id} source={source} mask={edit?.mask} settings={settings}
+                disabled={busy || applied} onWrite={(candidate, area, scope, options) =>
                     run("正在写入局部修复图层…", () => writeLayer({
-                        id: source.id, mask: encode(area), generated: encode(candidate), scope, settings,
+                        id: source.id, mask: encode(area), generated: encode(candidate), scope, settings, ...options,
                     }))} />}
             {!applied && <details className="wfa-cloth-advanced" onToggle={event => {
                 if (!event.currentTarget.open) setBrush(null);
@@ -304,13 +329,13 @@ export function ClothTool({ connected }) {
                     {source.approvedClothing?.some(Boolean) && <button type="button" disabled={busy} onClick={() => {
                         changeMask({ mask: source.approvedClothing, regions: source.regions });
                         notify(null);
-                    }}>恢复识别范围</button>}
+                    }}>恢复处理范围</button>}
                     {document?.masks.length > 0 && <label className="wfa-retouch-field">图层蒙版
                         <select value={layerId} disabled={busy} onChange={event => {
                             const id = event.target.value;
-                            run("正在读取蒙版…", () => readPhoto(document, id ? Number(id) : null));
+                            run("正在读取蒙版…", () => readPhoto(document, id ? Number(id) : null, source.fromPhotoshop));
                         }}>
-                            <option value="">自动识别</option>
+                            <option value="">{source.fromPhotoshop ? "Photoshop 选区" : "自动识别"}</option>
                             {document.masks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                         </select>
                     </label>}
