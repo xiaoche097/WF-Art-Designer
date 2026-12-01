@@ -981,7 +981,7 @@ function RhSettingsPlaceholder({
 export function RunninghubShell({ isActiveProduct = true, browserPreview = false }) {
     const { pushStatus } = useStatus();
     const [activeProduct, setActiveProduct] = usePersistedState("wfa_active_product", "runninghub");
-    const [zhiyingPrompt, setZhiyingPrompt] = useState("");
+    const [zhiyingPrompt, setZhiyingPrompt] = usePersistedState("banana_prompt", "");
     const zhiyingImageRequestRef = useRef(null);
     const [libraryUse, setLibraryUse] = useState(0);
     const [zhiyingPresets, setZhiyingPresets] = useState([]);

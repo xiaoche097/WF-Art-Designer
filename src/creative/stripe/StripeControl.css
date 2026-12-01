@@ -30,3 +30,18 @@
 .wfa-stripe-widths :is(td, th) { text-align: start; border-bottom: 1px solid var(--wf-border); padding: 4px 3px; }
 .wfa-creative .wfa-stripe-widths input[type="color"] { inline-size: 24px; block-size: 24px; padding: 2px; vertical-align: middle; }
 .wfa-creative .wfa-stripe input[type="range"] { padding-inline: 0; accent-color: var(--wf-accent); }
+.wfa-stripe [hidden] { display: none; }
+.wfa-stripe button[aria-pressed="true"] { border-color: var(--wf-accent); }
+.wfa-pattern-compare {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+.wfa-pattern-compare figure { margin: 0; min-inline-size: 0; }
+.wfa-pattern-compare figcaption { color: var(--wf-muted); margin-block-end: 4px; }
+.wfa-pattern-preview {
+    display: block;
+    inline-size: 100%;
+    border: 1px solid var(--wf-border);
+    border-radius: 6px;
+}

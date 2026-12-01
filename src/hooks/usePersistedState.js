@@ -106,6 +106,7 @@ const KEEP_KEY_GROUPS = [
         "banana_multi_image_mode",
         "banana_multi_uploads",
         "banana_balance_by_provider",
+        "banana_prompt",
         "banana_prompt_history",
         "banana_prompt_presets_migrated_to_data_folder_v1",
         "banana_prompt_default_presets_applied_v1",

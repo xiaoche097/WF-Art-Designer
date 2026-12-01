@@ -4,6 +4,7 @@ import { storage } from "../../bridge/uxpShim.js";
 import { analyzeStripes } from "./stripeAnalysis.js";
 import { captureStripeImage, loadStripeFile, loadStripePhotoshopFile } from "./stripeImage.js";
 import { adjustStripeBands, stripeInstruction, stripePeriod, stripePixels, stripeTexturePng } from "./stripeTexture.js";
+import { PatternRebuild } from "./PatternRebuild.jsx";
 import "./StripeControl.css";
 
 const full = { x: 0, y: 0, width: 1, height: 1 };
@@ -11,11 +12,16 @@ const initialRoi = { x: .18, y: .16, width: .64, height: .68 };
 const whole = "all";
 const pct = value => `${value * 100}%`;
 
-function SampleRegion({ image, roi, onChange }) {
+function SampleRegion({ image, roi, onChange, label = "原图与条纹取样范围" }) {
     const canvas = useRef(null);
     const anchor = useRef(null);
     const { width, height } = image.frame;
-    useEffect(() => { canvas.current.getContext("2d").putImageData(image.frame, 0, 0); }, [image]);
+    useEffect(() => {
+        const ctx = canvas.current.getContext("2d");
+        const data = ctx.createImageData(width, height);
+        data.data.set(image.frame.data);
+        ctx.putImageData(data, 0, 0);
+    }, [image, width, height]);
     const position = event => {
         const box = canvas.current.getBoundingClientRect();
         return ["X", "Y"].map((axis, i) => Math.max(0, Math.min(1, (event[`client${axis}`] - box[i ? "top" : "left"]) / box[i ? "height" : "width"])));
@@ -33,7 +39,7 @@ function SampleRegion({ image, roi, onChange }) {
                 onChange({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) });
             }
         }} onPointerUp={() => { anchor.current = null; }} onPointerCancel={() => { anchor.current = null; }}>
-        <canvas ref={canvas} width={width} height={height} role="img" aria-label="原图与条纹取样范围" />
+        <canvas ref={canvas} width={width} height={height} role="img" aria-label={label} />
         <span className="wfa-stripe-selection" aria-hidden="true" style={{
             left: pct(roi.x), top: pct(roi.y), width: pct(roi.width), height: pct(roi.height),
         }} />
@@ -53,7 +59,23 @@ function WidthInput({ label, value, step, onCommit }) {
         }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>;
 }
 
-export function StripeControl({ onSend }) {
+export function StripeControl({ onSend, imageRequestRef }) {
+    const [mode, setMode] = useState("rebuild");
+    return <div className="wfa-creative-stack wfa-stripe" aria-label="智能条纹与波点重构">
+        <div className="wfa-creative-buttons" role="group" aria-label="印花操作">
+            <button type="button" aria-pressed={mode === "rebuild"} onClick={() => setMode("rebuild")}>重构到衣片</button>
+            <button type="button" aria-pressed={mode === "sample"} onClick={() => setMode("sample")}>条纹取样与导出</button>
+        </div>
+        <div className="wfa-creative-stack" hidden={mode !== "rebuild"}>
+            <PatternRebuild Region={SampleRegion} imageRequestRef={imageRequestRef} inPhotoshop={isInWebView()} />
+        </div>
+        <div className="wfa-creative-stack" hidden={mode !== "sample"}>
+            <StripeSampler onSend={onSend} />
+        </div>
+    </div>;
+}
+
+function StripeSampler({ onSend }) {
     const [image, setImage] = useState(null);
     const [roi, setRoi] = useState(initialRoi);
     const [scope, setScope] = useState("canvas");
@@ -176,9 +198,9 @@ export function StripeControl({ onSend }) {
         }
     }
 
-    return <div className="wfa-creative-stack wfa-stripe" aria-label="智能条纹重构">
+    return <>
         <section className="wfa-creative-card">
-            <header className="wfa-stripe-heading"><h3>智能条纹重构</h3><small>Stripe Control</small></header>
+            <header className="wfa-stripe-heading"><h3>条纹取样与导出</h3></header>
             <label>导入图片<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!!busy} onChange={event => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
@@ -285,5 +307,5 @@ export function StripeControl({ onSend }) {
         </section>}
         {(busy || notice) && <p role="status">{busy || notice}</p>}
         {error && <p role="alert">{error}</p>}
-    </div>;
+    </>;
 }

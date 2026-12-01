@@ -439,6 +439,15 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
     assert.equal(resultLayers.at(-1).name, "衣物去褶重建 · AI");
     assert.equal(writeMask.imageData.data[3 * 8 + 3], 64);
     assert.equal(writeMask.imageData.data[3 * 8 + 2], 0);
+    const nativePattern = await host.read({ docId: copy.docId, layerId: target.id, pattern: true });
+    assert.equal(nativePattern.width, nativePattern.previewWidth);
+    await assert.rejects(host.apply({ id: nativePattern.id, patternPixels: "AA==" }), /长度/);
+    await assert.rejects(host.apply({ id: nativePattern.id, patternPixels: generated, mask: proposed }), /不匹配/);
+    await host.apply({ id: nativePattern.id, patternPixels: generated });
+    assert.equal(resultLayers.at(-1).name, "衣片印花重构");
+    assert.equal(resultLayers.at(-1).visible, true);
+    assert.equal(writeMask.imageData.data.filter(Boolean).length, 16);
+    assert.deepEqual(writePixels.imageData.data.slice(0, 4), new Uint8Array(4));
     mock.app.activeDocument = doc;
     doc.mode = "rgb";
     doc.bitsPerChannel = 8;

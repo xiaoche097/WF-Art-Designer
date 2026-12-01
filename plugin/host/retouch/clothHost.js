@@ -195,12 +195,13 @@ function captureRegion(doc, input) {
     return { bounds, width, height };
 }
 
-async function read({ docId, layerId } = {}) {
+async function read({ docId, layerId, pattern = false } = {}) {
     current = null;
     return core.executeAsModal(async () => {
         const doc = requireDocument();
         if (doc.id !== docId) throw Error("当前 Photoshop 文档已切换，请重新扫描");
         if (!documentFormat(doc).ready) throw Error("请先在面板中创建 8 位 sRGB 副本");
+        if (pattern && !doc.selection.bounds && layerId == null) throw Error("请先用选区或像素蒙版圈出单块衣片");
         const revision = doc.activeHistoryState?.id;
         if (!Number.isInteger(revision)) throw Error("无法确认 Photoshop 历史状态");
         if (layerId != null && !(await availableMasks(doc)).some(entry => entry.id === layerId)) {
@@ -208,6 +209,7 @@ async function read({ docId, layerId } = {}) {
         }
         const input = doc.selection.bounds;
         const { bounds, width, height } = captureRegion(doc, input);
+        if (pattern && width * height > 4000000) throw Error("印花重构支持最多 400 万像素，请缩小 Photoshop 选区");
         const args = { documentID: doc.id, sourceBounds: bounds };
         const rgba = await readRegion(await imaging.getPixels({ ...args, componentSize: 8,
             colorSpace: "RGB", colorProfile: PROFILE, applyAlpha: false }), bounds, 4);
@@ -216,9 +218,9 @@ async function read({ docId, layerId } = {}) {
         if (layerId != null) constraints.push(await readRegion(await imaging.getLayerMask({ ...args, layerID: layerId, kind: "user" }), bounds, 1));
         const limit = constrainMask(new Uint8Array(width * height).fill(255), rgba, constraints);
         if (!limit.some(Boolean)) throw Error("选区、蒙版与可见图像没有交集");
-        const preview = makePreview(rgba, width, height);
+        const preview = pattern ? { w: width, h: height, bytes: rgba } : makePreview(rgba, width, height);
         current = { id: ++sequence, docId, docWidth: doc.width, docHeight: doc.height, revision,
-            bounds, width, height, rgba, preview, limit, hasMask: constraints.length > 0 };
+            bounds, width, height, rgba, preview, limit, pattern, hasMask: constraints.length > 0 };
         return { id: current.id, title: doc.title, width, height, previewWidth: preview.w, previewHeight: preview.h,
             rgba: toBase64(preview.bytes), constraint: toBase64(resizeMask(limit, width, height, preview.w, preview.h)),
             hasMask: current.hasMask, bounds, profile: PROFILE, depth: 8 };
@@ -309,15 +311,19 @@ function getPreview({ id, mask, regions, fromPhotoshop, settings, scope }) {
         settings: validateSettings(settings) };
 }
 
-async function apply({ id, mask, regions, fromPhotoshop, strength, settings, scope, generated, generatedMode, generatedStrength }) {
+async function apply({ id, mask, regions, fromPhotoshop, strength, settings, scope, generated, generatedMode, generatedStrength, patternPixels }) {
     return core.executeAsModal(async ({ hostControl }) => {
         const { doc, source } = requireCurrent(id);
         const { rgba, width, height, bounds, limit, preview } = source;
+        const pattern = patternPixels !== undefined;
+        if (pattern !== source.pattern || (pattern && (mask != null || scope || generated || settings !== undefined || strength !== undefined))) {
+            throw Error("印花结果与当前 Photoshop 选区不匹配，请重新读取衣片");
+        }
         const controls = settings !== undefined ? validateSettings(settings) : null;
-        const retouch = controls || strength !== undefined;
+        const retouch = pattern || controls || strength !== undefined;
         const garmentRelief = generatedMode === "garmentRelief";
         if (scope && !controls) throw Error("缺少局部修饰设置");
-        if (!controls && retouch && (!Number.isInteger(strength) || strength < 1 || strength > 100)) throw Error("美化强度必须为 1 到 100");
+        if (!controls && strength !== undefined && (!Number.isInteger(strength) || strength < 1 || strength > 100)) throw Error("美化强度必须为 1 到 100");
         if (generated && !scope) throw Error("生成结果缺少已确认的衣物区域");
         if (generatedMode !== undefined && (!garmentRelief || !generated || scope !== "clothing" ||
             !Number.isInteger(generatedStrength) || generatedStrength < 1 || generatedStrength > 100)) {
@@ -328,18 +334,19 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
             throw Error("请先调整细褶或粗褶强度");
         }
         if (fromPhotoshop && !source.hasMask) throw Error("请先读取 Photoshop 像素蒙版或选区");
-        const previewMask = scope ? protectedMask(source, mask, scope) : mask == null && fromPhotoshop
+        const previewMask = scope ? protectedMask(source, mask, scope) : mask == null && (pattern || fromPhotoshop)
             ? resizeMask(limit, width, height, preview.w, preview.h)
             : decodeMask(mask, preview.w * preview.h);
         const previewRegions = scope ? source.scope.labels : regions == null ? null : decodeMask(regions, preview.w * preview.h);
-        const candidate = generated ? decodeMask(generated, preview.w * preview.h * 4) : null;
+        const candidate = pattern ? decodeMask(patternPixels, rgba.length) :
+            generated ? decodeMask(generated, preview.w * preview.h * 4) : null;
         if (garmentRelief) {
             for (let p = 0; p < previewMask.length; p++) {
                 const enabled = isLower(previewRegions[p]) ? controls.lower : controls.upper;
                 if (!enabled || candidate[p * 4 + 3] !== 255) previewMask[p] = 0;
             }
         }
-        const outputMask = !scope && fromPhotoshop && mask == null
+        const outputMask = !scope && (pattern || fromPhotoshop) && mask == null
             ? new Uint8Array(limit)
             : constrainMask(resizeMask(previewMask, preview.w, preview.h, width, height), rgba, [limit]);
         if (retouch) {
@@ -383,7 +390,7 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
         }
         if (retouch && pixelData.every((value, index) => value === rgba[index])) throw Error("当前区域或强度没有可见变化，请调整强度或蒙版");
         const title = controls?.reconstruct ? "衣物美化 · 强去褶" : "衣物美化";
-        const name = generated ? (garmentRelief ? "衣物去褶重建 · AI" : scope === "shoes" ? "鞋面修复 · AI" : "衣物精修 · AI")
+        const name = pattern ? "衣片印花重构" : generated ? (garmentRelief ? "衣物去褶重建 · AI" : scope === "shoes" ? "鞋面修复 · AI" : "衣物精修 · AI")
             : controls?.lowerFine !== undefined ? `${title} · 上 ${controls.fine}/${controls.coarse} · 下 ${controls.lowerFine}/${controls.lowerCoarse}`
             : controls ? `${title} · 细褶 ${controls.fine} 粗褶 ${controls.coarse}`
             : retouch ? `衣物美化 · ${strength}%` : "衣物美化 · 分割副本";
@@ -395,7 +402,7 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
             if (top && doc.layers[0].id !== layer.id) await layer.move(top, constants.ElementPlacement.PLACEBEFORE);
             layer.visible = false;
             const targetBounds = { left: bounds.left, top: bounds.top };
-            if (scope) {
+            if (scope || pattern) {
                 for (let p = 0; p < outputMask.length; p++) {
                     const i = p * 4;
                     if (!outputMask[p] || pixelData[i] === rgba[i] && pixelData[i + 1] === rgba[i + 1] &&

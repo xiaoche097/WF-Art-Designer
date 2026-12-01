@@ -319,8 +319,8 @@ export function CreativeCenter({ onSend, imageRequestRef }) {
                     <button key={id} type="button" aria-pressed={page === id} onClick={() => setPage(id)}>{title}</button>)}
             </div>
             <button type="button" className="wfa-creative-stripe-entry" aria-pressed={page === "stripe"}
-                onClick={() => setPage("stripe")}>智能条纹重构</button>
-            <div hidden={page !== "stripe"}><StripeControl onSend={onSend} /></div>
+                onClick={() => setPage("stripe")}>智能条纹与波点重构</button>
+            <div hidden={page !== "stripe"}><StripeControl onSend={onSend} imageRequestRef={imageRequestRef} /></div>
             {asset && (page === "pattern" || page === "model") && <div className="wfa-creative-reference">
                 <span>当前素材 · {asset.name}</span>
                 <button type="button" onClick={() => setAssetId("")}>清除</button>

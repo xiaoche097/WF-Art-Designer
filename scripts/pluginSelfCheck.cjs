@@ -60,6 +60,8 @@ const BANANA_FEATURE_FILES = new Set([
     "src/creative/creativeWorkflows.js",
     "src/creative/PatternListing.jsx",
     "src/creative/SuiteReverse.jsx",
+    "src/creative/stripe/patternPhotoshop.js",
+    "src/creative/stripe/pattern.test.mjs",
     "src/forge/ForgeShell.jsx",
     "src/hooks/usePersistedState.js",
     "src/retouch/ClothFinishing.jsx",

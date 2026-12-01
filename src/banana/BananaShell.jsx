@@ -24,7 +24,7 @@ import {
     readFailSoundFile,
     readSuccessSoundFile,
 } from "../utils/sharedInteractionSettings.js";
-import { readCompatLocalStorage, removeCompatLocalStorage } from "../utils/storageKeyCompat.js";
+import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
 import { OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
@@ -958,7 +958,6 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     useEffect(() => { onPromptPresetsChange?.(normalizedPromptPresets); }, [normalizedPromptPresets, onPromptPresetsChange]);
     const updateRun = useCallback((id, patch) => setRuns((items) => items.map((item) => item.id === id ? { ...item, ...patch, elapsedSec: elapsedSeconds(item.startTime) } : item)), []);
 
-    useEffect(() => { removeCompatLocalStorage("banana_prompt"); }, []);
     useEffect(() => {
         let alive = true;
         loadBananaPromptPresets()
@@ -1151,7 +1150,6 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, multiImageMode);
         const task = { ...imageRequest, prompt: promptSnapshot };
         setPromptHistory((items) => addPromptHistoryItem(items, prompt));
-        setPrompt("");
         const controller = new AbortController();
         const { signal } = controller;
         runControllers.current.set(runId, controller);
