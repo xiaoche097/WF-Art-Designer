@@ -69,9 +69,129 @@ function buildToneBands(rgba, mask, width, height, regions, reconstruct = false,
             bands.coarse[p] += residual.coarse[p] * (selected ? .93 : .86);
         }
     }
+    finishFineFolds(rgba, mask, width, height, regions, bands);
     return bands;
 }
 
+function finishFineFolds(rgba, mask, width, height, regions, bands) {
+    const edge = Math.max(width, height);
+    const length = mask.length;
+    const brightness = new Float32Array(length);
+    const corrected = new Float32Array(length);
+    const horizontal = new Float32Array(length);
+    const vertical = new Float32Array(length);
+    const boundaries = new Float32Array(length);
+    for (let p = 0; p < length; p++) {
+        if (mask[p] && rgba[p * 4 + 3] === 255) {
+            brightness[p] = luminance(rgba, p * 4);
+            corrected[p] = brightness[p] + Math.max(-36, Math.min(36, bands.fine[p]));
+        }
+    }
+    const affinity = (p, q, before, after) => {
+        if (!mask[q] || rgba[q * 4 + 3] !== 255 || isLower(regions?.[p]) !== isLower(regions?.[q])) return 0;
+        const light = Math.abs(brightness[p] - brightness[q]);
+        const i = p * 4, j = q * 4;
+        const chroma = Math.max(Math.abs((rgba[i] - rgba[i + 1]) - (rgba[j] - rgba[j + 1])),
+            Math.abs((rgba[i + 2] - rgba[i + 1]) - (rgba[j + 2] - rgba[j + 1])));
+        const extended = light >= 6 && before >= 0 && after >= 0 && mask[before] && mask[after] &&
+            Math.abs(brightness[after] - brightness[before]) >= 68 &&
+            (brightness[p] - brightness[q]) * (brightness[after] - brightness[before]) > 0;
+        if (light >= 28 || chroma >= 19 || extended) {
+            boundaries[p] = boundaries[q] = 1;
+            return 0;
+        }
+        return Math.exp(-Math.max(0, light - 23) / 16 - Math.max(0, chroma - 4) / 8);
+    };
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (!mask[p] || rgba[p * 4 + 3] !== 255) continue;
+        if (x) horizontal[p] = affinity(p, p - 1, x > 2 ? p - 3 : -1, x + 2 < width ? p + 2 : -1);
+        if (y) vertical[p] = affinity(p, p - width, y > 2 ? p - 3 * width : -1, y + 2 < height ? p + 2 * width : -1);
+    }
+    const density = boxBlur(boundaries, width, height, Math.max(2, Math.round(edge * .009)));
+    const base = smoothTone(corrected, width, height, horizontal, vertical, Math.max(1.7, edge * .0026));
+    // Keep the large-scale illumination as the guide and fit the remaining fabric relief.
+    const shape = smoothTone(base, width, height, horizontal, vertical, Math.max(6, edge * .085));
+    const gap = Float32Array.from(base, (value, p) => value - shape[p]);
+    const activity = smoothTone(Float32Array.from(gap, Math.abs), width, height, horizontal, vertical, Math.max(3, edge * .011));
+    const reliability = gap.map((delta, p) => mask[p] && !boundaries[p] ? 1 / (1 + (delta / 3.5) ** 2) : 0);
+    const smoothed = fitFabricResidual(gap, reliability, horizontal, vertical, width, height, Math.max(3, edge * .039) ** 2);
+    const initial = Float32Array.from(bands.fine, (value, p) => Math.abs(value + bands.coarse[p]));
+    const busyArea = smoothTone(initial, width, height, horizontal, vertical, Math.max(5, edge * .026));
+    // Fade at the garment or explicit Photoshop selection boundary.
+    const distance = new Uint16Array(length);
+    const maxRange = Math.max(5, Math.round(edge * .022));
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (!mask[p] || !x || !y || x === width - 1 || y === height - 1) continue;
+        distance[p] = Math.min(maxRange, 1 + Math.min(distance[p - 1], distance[p - width]));
+    }
+    for (let y = height - 1, p = length - 1; y >= 0; y--) for (let x = width - 1; x >= 0; x--, p--) {
+        if (!distance[p]) continue;
+        distance[p] = Math.min(distance[p], 1 + Math.min(distance[p + 1], distance[p + width]));
+    }
+    const halfGradient = Math.max(8, Math.round(edge * .082));
+    const localGradient = Math.max(2, Math.round(edge * .009));
+    const verticalGradient = halfGradient * width;
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (!mask[p] || boundaries[p] || bands.hardEdges[p]) continue;
+        const strength = Math.max(initial[p], busyArea[p]);
+        const room = Math.max(0, Math.min(1, (18 - strength) / 11));
+        const nearby = Math.max(0, Math.min(1, (activity[p] - .22) / 2.0));
+        const guard = Math.max(0, 1 - density[p] * 2);
+        const correction = smoothed[p] - gap[p];
+        const feather = Math.min(1, distance[p] * 2 / maxRange);
+        let slope = 0;
+        if (x >= halfGradient && x + halfGradient < width && mask[p - halfGradient] && mask[p + halfGradient]) {
+            slope = continuousSlope(base, p, localGradient, halfGradient);
+        }
+        if (y >= halfGradient && y + halfGradient < height && mask[p - verticalGradient] && mask[p + verticalGradient]) {
+            slope = Math.max(slope, continuousSlope(base, p, localGradient * width, verticalGradient));
+        }
+        const form = 1 - Math.max(0, Math.min(1, (slope - 5) / 10));
+        bands.fine[p] += form * guard * room * nearby * feather * Math.max(-23, Math.min(23, correction * 1.5));
+    }
+}
+
+function continuousSlope(values, p, near, far) {
+    const center = values[p];
+    const a = center - values[p - far], b = values[p + far] - center;
+    const left = center - values[p - near], right = values[p + near] - center;
+    if (a * b <= 0 || a * left <= 0 || b * right <= 0) return 0;
+    const balanced = Math.min(Math.abs(left), Math.abs(right)) / Math.max(Math.abs(left), Math.abs(right));
+    return balanced * Math.min(Math.abs(a), Math.abs(b));
+}
+
+function fitFabricResidual(gap, weights, horizontal, vertical, width, height, lambda) {
+    // Solve weighted line fits with the tridiagonal system. Zero affinities
+    // split each line at seams, cast shadows and garment boundaries.
+    const length = Math.max(width, height);
+    const diagonal = new Float32Array(length);
+    const rhs = new Float32Array(length);
+    const scratch = new Float32Array(gap.length);
+    const across = new Float32Array(gap.length);
+    const down = new Float32Array(gap.length);
+    function fitLines(values, next, lines, count, stride, step, links) {
+        for (let line = 0; line < lines; line++) {
+            const first = line * stride;
+            for (let i = 0, p = first; i < count; i++, p += step) {
+                const left = i ? lambda * links[p] : 0;
+                const right = i + 1 < count ? lambda * links[p + step] : 0;
+                const anchor = .07 + weights[p];
+                const denom = anchor + left + right - (i ? left * diagonal[i - 1] : 0);
+                diagonal[i] = right / denom;
+                rhs[i] = (anchor * values[p] + (i ? left * rhs[i - 1] : 0)) / denom;
+            }
+            for (let i = count - 1, p = first + i * step; i >= 0; i--, p -= step) {
+                next[p] = rhs[i] + (i + 1 < count ? diagonal[i] * next[p + step] : 0);
+            }
+        }
+    }
+    fitLines(gap, scratch, height, width, width, 1, horizontal);
+    fitLines(scratch, across, width, height, 1, width, vertical);
+    fitLines(gap, scratch, width, height, 1, width, vertical);
+    fitLines(scratch, down, height, width, width, 1, horizontal);
+    for (let p = 0; p < gap.length; p++) across[p] = .5 * (across[p] + down[p]);
+    return across;
+}
 function analyzeToneBands(rgba, mask, width, height, regions, reconstruct, selected) {
     const brightness = new Float32Array(mask.length);
     const horizontal = new Float32Array(mask.length);

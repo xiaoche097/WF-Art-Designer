@@ -212,9 +212,10 @@ test("directional correction treats folds beside an occlusion without flattening
         assert.ok(selected[i] - pixels[i] >= minimum);
     }
     assert.ok(result[at(128, 150)] - pixels[at(128, 150)] >= 20, "the reconstruction should also reduce residual fine folds");
-    for (const x of [225, 237]) {
-        assert.equal(result[at(x, 150)], pixels[at(x, 150)]);
-        assert.equal(selected[at(x, 150)], pixels[at(x, 150)]);
+    for (const output of [result, selected]) {
+        for (const x of [225, 237]) assert.ok(Math.abs(output[at(x, 150)] - pixels[at(x, 150)]) <= 2);
+        const transition = image => image[at(258, 150)] - image[at(208, 150)];
+        assert.ok(Math.abs(transition(output) - transition(pixels)) <= 3);
     }
     assert.ok(result[at(128, 151)] - result[at(128, 150)] >= 3);
     for (let p = 0; p < mask.length; p++) {
@@ -231,6 +232,42 @@ test("P0 compositor preserves source alpha, hidden RGB and all unmasked bytes", 
     assert.deepEqual(constrainMask(Uint8Array.of(255, 255, 255, 90), original, [
         Uint8Array.of(255, 127, 255, 0), Uint8Array.of(0, 128, 255, 255),
     ]), Uint8Array.of(0, 127, 0, 0));
+});
+
+test("strong fine-only finish clears shallow ripples beside a hard cast shadow", () => {
+    const width = 440, height = 300;
+    const pixels = new Uint8Array(width * height * 4);
+    const mask = new Uint8Array(width * height);
+    const expected = new Uint8Array(width * height);
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        const covered = x >= 20 && x < width - 20 && y >= 10 && y < height - 10;
+        const cast = x < 207 + y * .48 ? 0 : -49;
+        const form = 19 * Math.cos((x - 135) / 98);
+        const texture = y % 2 ? 3 : 0;
+        const ripple = 7 * Math.sin((x + y * .22) * Math.PI / 7) + 4 * Math.sin((y - x * .1) * Math.PI / 6);
+        const fabric = Math.round(153 + form + cast) + texture;
+        expected[p] = fabric;
+        mask[p] = covered ? 255 : 0;
+        const value = covered ? fabric + Math.round(ripple) : 70;
+        pixels.set([value + 15, value, value + 8, 255], p * 4);
+    }
+    const bands = buildToneBands(pixels, mask, width, height, null, true);
+    const output = renderTone(pixels, width, height, combineToneBands(bands, { fine: 100, coarse: 0 }), width, height, mask, 100);
+    const off = renderTone(pixels, width, height, combineToneBands(bands, { fine: 0, coarse: 0 }), width, height, mask, 100);
+    assert.deepEqual(off, pixels);
+    let noise = 0, remaining = 0;
+    for (let y = 45; y < 260; y++) for (let x = 40; x < 400; x++) {
+        const p = y * width + x, d = 207 + y * .48;
+        if (Math.abs(x - d) < 20) continue;
+        noise += Math.abs(pixels[p * 4 + 1] - expected[p]);
+        remaining += Math.abs(output[p * 4 + 1] - expected[p]);
+    }
+    assert.ok(remaining < noise * .70, `remaining wrinkle amplitude ${remaining / noise}`);
+    for (let y = 45; y < 260; y++) {
+        const left = (y * width + Math.ceil(207 + y * .48) - 1) * 4;
+        const right = left + 4;
+        assert.ok(output[left + 1] - output[right + 1] >= 36);
+    }
 });
 
 test("AI relief uses the clean candidate's fold lighting and retains original fabric texture and color", () => {
