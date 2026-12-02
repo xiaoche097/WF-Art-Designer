@@ -3,6 +3,7 @@ import { openAiImageSizeFields, readModelImageOptions } from "./imageModelOption
 import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
 import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
+import { backgroundPrompt, imageBackgroundOptions, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
 
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
@@ -231,7 +232,11 @@ async function runGemini(config, task, images) {
 
 async function runOpenAi(config, task, images) {
     const { baseUrl, apiKey } = config;
-    const fields = { model: task.model, prompt: task.prompt, n: 1, ...openAiImageSizeFields(task) };
+    const fields = {
+        model: task.model, prompt: task.prompt, n: 1, ...openAiImageSizeFields(task),
+        ...(task.background && task.background !== "auto" ? { background: task.background } : {}),
+        ...(task.background === "transparent" ? { output_format: "png" } : {}),
+    };
     const options = { timeoutMs: task.timeoutMs, hostTimeoutBufferMs: 0, signal: task.signal };
     const response = await bananaNetwork(() => images.length
         ? hostFetchFormDataMultiFiles(
@@ -256,6 +261,14 @@ export async function runBananaImage(config, task, imageOrImages) {
     if (!normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
     const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
+    const background = normalizedTask.background;
+    if (background && background !== "auto") {
+        if (checked.protocol !== LIBTV && !imageBackgroundOptions(checked.protocol, task.model, task.backgrounds).includes(background)) {
+            throw Object.assign(Error("当前模型或线路不支持所选背景模式"), { retryable: false });
+        }
+        await validateSeedreamBackgroundInput(task.model, background, images);
+        normalizedTask.prompt = backgroundPrompt(normalizedTask.prompt, background, images.length > 0);
+    }
     let result;
     if (checked.protocol === LIBTV) {
         try { result = await runLibTvImage(checked, normalizedTask, images); }
@@ -264,8 +277,12 @@ export async function runBananaImage(config, task, imageOrImages) {
         result = checked.protocol === OPENAI_IMAGES ? await runOpenAi(checked, normalizedTask, images)
             : await runGemini(checked, normalizedTask, images);
     }
-    if (!result.length) throw new Error("供应商未返回图片，请确认使用支持图片输出的模型");
-    return result;
+    if (!result.length) {
+        const error = new Error("供应商未返回图片，请确认使用支持图片输出的模型");
+        if (background === "transparent") error.retryable = false;
+        throw error;
+    }
+    return background === "transparent" ? verifyTransparentImages(result, task.signal) : result;
 }
 
 export async function runBananaImageUntilComplete(config, task, images, { onRetry, wait } = {}) {

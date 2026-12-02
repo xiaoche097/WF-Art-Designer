@@ -34,6 +34,7 @@ import { getLibraryCategory, libraryCatalog, libraryCategories } from "../prompt
 import { imageModelKind } from "./imageModelFilter.js";
 import { CUSTOM, EMPTY_PROFILE, LIBTV_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
 import { LIBTV } from "./libtvApi.js";
+import { BACKGROUND_LABELS, imageBackgroundOptions, seedreamNeedsAlphaInput } from "./imageBackground.js";
 import { DEFAULT_BANANA_PROMPT_PRESET_FILES } from "./defaultBananaPromptPresetBundle.js";
 import "../components/WorkPanel/WorkPanel.css";
 import "../components/ImageUpload/ImageUpload.css";
@@ -388,11 +389,14 @@ function bananaParamMenuStyle(anchor) {
     const rect = anchor.getBoundingClientRect();
     const margin = 8;
     const left = Math.max(margin, Math.min(rect.left, window.innerWidth - rect.width - margin));
-    const maxHeight = Math.max(140, Math.min(292, window.innerHeight - rect.bottom - margin));
+    const below = window.innerHeight - rect.bottom - margin - 2;
+    const above = rect.top - margin - 2;
+    const openUp = below < 220 && above > below;
+    const maxHeight = Math.max(72, Math.min(390, openUp ? above : below));
     return {
         position: "fixed",
         left,
-        top: rect.bottom + 2,
+        ...(openUp ? { bottom: window.innerHeight - rect.top + 2 } : { top: rect.bottom + 2 }),
         width: rect.width,
         maxHeight,
         zIndex: BANANA_PARAM_MENU_Z_INDEX,
@@ -684,6 +688,15 @@ function BananaHome({ state, actions, libraryUse }) {
                     options={autoRatio ? ["", ...ratios] : ratios}
                     getItemLabel={(value) => value || "自动"} onChange={(value) => actions.setImageOption("aspectRatio", value)}
                     disabled={!ratios.length} dropdownPlacement="down" useDropdownPortal />
+                <div className="banana-background-control" role="group" aria-label="背景">
+                    <span>背景</span>
+                    {state.backgroundOptions.length > 1 ? state.backgroundOptions.map(mode => <button type="button" key={mode}
+                        aria-pressed={state.background === mode} onClick={() => actions.setBackground(mode)}>
+                        {BACKGROUND_LABELS[mode]}
+                    </button>) : <small>{activeModel ? "当前模型或线路不支持" : "请选择支持的模型"}</small>}
+                </div>
+                {state.background === "transparent" && state.transparentInputNeedsAlpha &&
+                    <p className="banana-background-help">Seedream 5.0 透明模式需要一张带透明区域的 PNG，请隐藏底图后捕获。</p>}
                 <Stepper label="并发" value={state.concurrency} min={1} max={8} onChange={actions.setConcurrency} />
                 <Stepper label="超时" value={state.timeoutSec} min={60} max={1800} onChange={actions.setTimeoutSec} suffix="s" />
             </div>
@@ -909,12 +922,27 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const modelImageOptions = optionsByModel?.[modelId] ?? readModelImageOptions(null, modelId, profile.protocol);
     const { openAiSizeMode } = modelImageOptions;
     const imageSelection = resolveModelImageSelection(modelImageOptions, imageChoice, profile.protocol);
+    const backgroundOptions = modelId ? imageBackgroundOptions(profile.protocol, modelId, modelImageOptions.backgrounds) : [];
+    const background = backgroundOptions.includes(imageChoice?.background) ? imageChoice.background : "auto";
+    const transparentInputNeedsAlpha = seedreamNeedsAlphaInput(modelId);
+    const captureFormat = background === "transparent" && transparentInputNeedsAlpha ? "png" : sharedSettings.uploadImageFormat;
+    const setBackground = (value) => {
+        if (!backgroundOptions.includes(value)) return;
+        patchProfile(current => ({
+            ...current,
+            imageOptionsByModel: {
+                ...current.imageOptionsByModel,
+                [modelId]: { ...current.imageOptionsByModel?.[modelId], background: value },
+            },
+        }));
+    };
     const setImageOption = (key, value) => {
         if (!modelId) return;
         const choice = profile.protocol === OPENAI_IMAGES && !openAiSizeMode
             ? { [key]: value }
             : { size: imageSelection.size, aspectRatio: imageSelection.aspectRatio, [key]: value };
-        patchProfile(current => ({ ...current, imageOptionsByModel: { ...current.imageOptionsByModel, [modelId]: choice } }));
+        patchProfile(current => ({ ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
+            [modelId]: { background: current.imageOptionsByModel?.[modelId]?.background, ...choice } } }));
     };
     const [concurrency, setConcurrency] = usePersistedState("banana_concurrency", 1);
     const [timeoutSec, setTimeoutSec] = usePersistedState("banana_timeout_sec", 600);
@@ -1062,7 +1090,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         if (!okay) return;
         setCapturing(key);
         try {
-            const item = uploadFromCapture(await captureBananaImage(sharedSettings.uploadLongEdgeMax, sharedSettings.uploadImageFormat), previous);
+            const item = uploadFromCapture(await captureBananaImage(sharedSettings.uploadLongEdgeMax, captureFormat), previous);
             if (!item) throw new Error("图像捕获失败");
             releaseUploadRecord(previous);
             if (key === BANANA_MAIN_IMAGE_SLOT) {
@@ -1073,7 +1101,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             pushStatus(`${bananaSlotLabel(key)}已捕获`, 2000);
         } catch (error) { pushStatus(`捕获失败：${error?.message || error}`, 5000); }
         finally { setCapturing(false); }
-    }, [capturing, clearCapture, confirmCaptureSelection, multiUploads, pendingUpload, pushStatus, setMultiUploads, setPendingUpload, sharedSettings.uploadImageFormat, sharedSettings.uploadLongEdgeMax]);
+    }, [captureFormat, capturing, clearCapture, confirmCaptureSelection, multiUploads, pendingUpload, pushStatus, setMultiUploads, setPendingUpload, sharedSettings.uploadLongEdgeMax]);
 
     const enqueueAutoPlace = useCallback((savedFileNames, groupName, bounds, placeToken, docId, options = {}) => {
         const prev = autoPlaceQueueRef.current.catch(() => {});
@@ -1107,7 +1135,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             }
             setCapturing(BANANA_MAIN_IMAGE_SLOT);
             try {
-                image = uploadFromCapture(await captureBananaImage(sharedSettings.uploadLongEdgeMax, sharedSettings.uploadImageFormat), pendingUpload);
+                image = uploadFromCapture(await captureBananaImage(sharedSettings.uploadLongEdgeMax, captureFormat), pendingUpload);
             } catch (error) {
                 releaseSubmitLock();
                 return pushStatus(`图像捕获失败：${error?.message || error}`, 5000);
@@ -1148,7 +1176,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         const total = Math.max(1, Math.min(8, Number(concurrency) || 1));
         const placeContext = normalizePlaceContext({ docId: image?.docId, bounds: image?.bounds }) || await recordPlaceContext();
         const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, multiImageMode);
-        const task = { ...imageRequest, prompt: promptSnapshot };
+        const task = { ...imageRequest, prompt: promptSnapshot, background, backgrounds: modelImageOptions.backgrounds };
         setPromptHistory((items) => addPromptHistoryItem(items, prompt));
         const controller = new AbortController();
         const { signal } = controller;
@@ -1245,7 +1273,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             runControllers.current.delete(runId);
             releaseSubmitLock();
         }
-    }, [clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, imageRequest, modelId, multiImageMode, multiUploads, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadImageFormat, sharedSettings.uploadLongEdgeMax, supplierName, updateRun]);
+    }, [background, captureFormat, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, imageRequest, modelId, modelImageOptions.backgrounds, multiImageMode, multiUploads, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, updateRun]);
 
     const dismiss = useCallback((id) => {
         runControllers.current.get(id)?.abort();
@@ -1267,8 +1295,9 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const retryQueue = useCallback((platform, id) => onRetrySharedPlace ? onRetrySharedPlace(platform, id) : retryPlace(id), [onRetrySharedPlace, retryPlace]);
     let endpointLabel = "未配置";
     try { endpointLabel = new URL(profile.baseUrl).host; } catch {}
-    const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
-    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, run, dismiss: dismissQueue, retryPlace: retryQueue };
+    const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
+    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, run, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />

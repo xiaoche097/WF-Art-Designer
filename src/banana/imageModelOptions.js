@@ -14,6 +14,7 @@ const RESOLUTION_KEYS = ["supportedResolutions", "supported_resolutions", "suppo
     "supportedSizes", "supported_sizes", "resolutions", "resolution", "imageSizes", "image_sizes", "sizes", "imageSize", "image_size", "size"];
 const RATIO_KEYS = ["supportedAspectRatios", "supported_aspect_ratios", "supportedRatios", "supported_ratios",
     "aspectRatios", "aspect_ratios", "ratios", "aspectRatio", "aspect_ratio"];
+const BACKGROUND_KEYS = ["supportedBackgrounds", "supported_backgrounds", "backgrounds", "background"];
 
 function advertisedOptions(sources, keys) {
     for (const source of sources) {
@@ -84,6 +85,8 @@ export function readModelImageOptions(item, model, protocol) {
         item?.capabilities, item?.parameters?.properties, item?.parameters, item?.options, item];
     const sizes = advertisedOptions(sources, RESOLUTION_KEYS);
     const ratios = advertisedOptions(sources, RATIO_KEYS);
+    const backgrounds = advertisedOptions(sources, BACKGROUND_KEYS);
+    const declaredBackground = backgrounds === null ? {} : { backgrounds: unique(backgrounds.map(optionValue).map(value => value.toLowerCase())) };
     const profile = tierProfile(model, protocol);
     const sizeField = profile ? advertisedOptions(sources, ["size", "sizes"]) : null;
     const sizeFieldHasRatios = sizeField?.some(item => /^\d+:\d+$/.test(optionValue(item)));
@@ -93,7 +96,7 @@ export function readModelImageOptions(item, model, protocol) {
         const tiers = sizes === null || sizeIsRatio ? profile.sizes
             : unique(sizes.map(item => normalizeSize(item, "gemini")).filter(value => profile.sizes.includes(value)));
         const aspectRatios = declaredRatios === null ? profile.ratios : normalizeRatios(declaredRatios);
-        return { ...profile, sizes: tiers, ratios: aspectRatios.filter(value => profile.ratios.includes(value)), usesTiers: true };
+        return { ...profile, ...declaredBackground, sizes: tiers, ratios: aspectRatios.filter(value => profile.ratios.includes(value)), usesTiers: true };
     }
     const documented = documentedOptions(model, protocol);
     const declaredRatioOptions = ratios ?? (sizeFieldHasRatios ? sizeField : null);
@@ -102,9 +105,9 @@ export function readModelImageOptions(item, model, protocol) {
     if (protocol === "openai") {
         const allowedRatios = declaredRatioOptions === null ? null : new Set(declaredRatios.map(value => sizeRatio(value.replace(":", "x"))));
         const sizedRatios = supportedSizes.map(sizeRatio);
-        return { sizes: supportedSizes, ratios: unique(sizedRatios.filter(value => value && (!allowedRatios || allowedRatios.has(value)))) };
+        return { ...declaredBackground, sizes: supportedSizes, ratios: unique(sizedRatios.filter(value => value && (!allowedRatios || allowedRatios.has(value)))) };
     }
-    return { sizes: supportedSizes, ratios: declaredRatios };
+    return { ...declaredBackground, sizes: supportedSizes, ratios: declaredRatios };
 }
 
 function normalizeRatios(ratios) {

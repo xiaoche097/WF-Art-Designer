@@ -211,6 +211,8 @@ body.wfa-dropdown-focus-active :is(
     pointer-events: auto;
     visibility: visible;
     transform: translateY(0);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .banana-controls {
@@ -223,6 +225,49 @@ body.wfa-dropdown-focus-active :is(
 .banana-controls .wfa-param-select-box {
     min-height: 36px;
     border-radius: 8px;
+}
+
+.banana-background-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+    padding: 4px 7px;
+    border: 1px solid var(--wf-border, rgba(255, 255, 255, .12));
+    border-radius: 8px;
+    background: var(--wf-field, rgba(8, 12, 20, .5));
+    color: var(--wf-text, rgba(255, 255, 255, .92));
+}
+
+.banana-background-control > span,
+.banana-background-control > small {
+    color: var(--wf-muted, rgba(255, 255, 255, .66));
+}
+
+.banana-background-control > span { margin-inline-end: 4px; }
+
+.banana-background-control > button {
+    flex: 1 0 auto;
+    min-height: 28px;
+    padding: 2px 6px;
+    border: 1px solid var(--wf-border, rgba(255, 255, 255, .12));
+    border-radius: 5px;
+    background: var(--wf-surface-raised, rgba(255, 255, 255, .05));
+    color: inherit;
+    white-space: nowrap;
+}
+
+.banana-background-control > button[aria-pressed="true"] {
+    background: var(--wf-accent, #abc4ff);
+    border-color: var(--wf-accent, #abc4ff);
+    color: var(--wf-on-accent, #111827);
+}
+
+.banana-background-help {
+    margin: 0;
+    color: var(--wf-muted, rgba(255, 255, 255, .66));
+    font-size: 12px;
 }
 
 .banana-stepper {

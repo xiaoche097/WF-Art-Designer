@@ -1,5 +1,6 @@
 import { hostFetch } from "../bridge/hostNetwork.js";
 import { waitBanana } from "./bananaRetry.js";
+import { imageBackgroundOptions } from "./imageBackground.js";
 
 export const LIBTV = "libtv";
 export const LIBTV_BASE_URL = "http://172.21.16.140:3230";
@@ -33,16 +34,19 @@ function modelOptions(model, id) {
     const ratios = catalogOptions(model, ["aspectRatio", "aspect_ratio", "aspectRatios", "ratios"])
         .filter(value => /^[1-9]\d*:[1-9]\d*$/.test(value));
     const advertised = catalogOptions(model, ["resolution", "resolutions", "imageSize"]);
+    const backgrounds = catalogOptions(model, ["background", "backgrounds"]).map(value => value.toLowerCase());
+    const outputFormats = catalogOptions(model, ["output_format", "outputFormat", "outputFormats"]).map(value => value.toLowerCase());
+    const advertisedBackground = backgrounds.length ? { backgrounds, outputFormats } : {};
     const resolutionValues = Object.fromEntries(advertised.map(value =>
         [/^\d+(?:\.\d+)?k$/i.test(value) ? value.toUpperCase() : value, value]));
     if (FIXED_1K.has(id)) {
         const value = resolutionValues["1K"] ?? resolutionValues.high ?? resolutionValues.auto ?? "";
-        return { sizes: ["1K"], ratios, resolutionValues: { "1K": value } };
+        return { ...advertisedBackground, sizes: ["1K"], ratios, resolutionValues: { "1K": value } };
     }
     if (VERIFIED_AUTO_2K.has(id) && advertised.every(value => value === "auto")) {
         resolutionValues["2K"] = "2K";
     }
-    return { sizes: Object.keys(resolutionValues), ratios, resolutionValues };
+    return { ...advertisedBackground, sizes: Object.keys(resolutionValues), ratios, resolutionValues };
 }
 
 async function request(config, route, { body, signal, timeoutMs = 15000 } = {}) {
@@ -113,16 +117,22 @@ function resolutionFor(requested, options) {
 }
 
 export async function runLibTvImage(config, task, images) {
-    const { signal, model } = task;
+    const { signal, model, background } = task;
     if (images.length > 6) throw Error("libtv 一次最多接收 6 张参考图");
     const options = task.libtvOptions ?? (await fetchLibTvModels(config, signal)).byModel[model];
     if (!options?.resolutionValues) throw Error("libtv 模型未在当前目录中找到，请重新拉取模型");
+    const enforceBackground = background && background !== "auto";
+    if (enforceBackground && !imageBackgroundOptions(LIBTV, model, options.backgrounds).includes(background)) {
+        throw Error("libtv 的当前模型未开放所选背景模式");
+    }
     const aspectRatio = nearestRatio(task.aspectRatio, options.ratios);
     const resolution = resolutionFor(task.size, options);
     const { id } = await request(config, "/api/gen", {
         signal, timeoutMs: 30000,
         body: {
             prompt: task.prompt, modelId: model, batchSize: 1, aspectRatio, resolution,
+            ...(enforceBackground ? { background } : {}),
+            ...(background === "transparent" && options.outputFormats?.includes("png") ? { output_format: "png" } : {}),
             inputs: images.map((image, index) => image.filename || image.fileName ||
                 `reference-${index + 1}.${image.mimeType === "image/jpeg" ? "jpg" : image.mimeType === "image/webp" ? "webp" : "png"}`),
             images: images.map(image => `data:${image.mimeType || "image/png"};base64,${image.base64}`),
