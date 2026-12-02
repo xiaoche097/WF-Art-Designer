@@ -49,7 +49,9 @@ function garmentEvidence(scores, width, height) {
     const margin = new Float32Array(regions.length);
     const protectedMargin = new Float32Array(regions.length);
     const accessoryMargin = new Float32Array(regions.length);
+    const limbMargin = new Float32Array(regions.length);
     const lowerMargin = new Float32Array(regions.length);
+    const lowerAgainstTop = new Float32Array(regions.length);
     sampleScores(scores, edge, width, height, 18, true, (s, p) => {
         let bestGarment = 4, other = -Infinity;
         for (let label = 0; label < s.length; label++) {
@@ -59,10 +61,13 @@ function garmentEvidence(scores, width, height) {
         regions[p] = regionForClass[bestGarment];
         margin[p] = s[bestGarment] - other;
         protectedMargin[p] = Math.max(s[2], s[11], s[12], s[13], s[14], s[15]) - s[bestGarment];
+        limbMargin[p] = Math.max(s[14], s[15]) - s[bestGarment];
         accessoryMargin[p] = Math.max(s[1], s[3], s[8], s[16], s[17]) - s[bestGarment];
-        lowerMargin[p] = Math.max(s[5], s[6]) - s[bestGarment];
+        const lower = Math.max(s[5], s[6]);
+        lowerMargin[p] = lower - s[bestGarment];
+        lowerAgainstTop[p] = lower - s[4];
     });
-    return { regions, margin, protectedMargin, accessoryMargin, lowerMargin };
+    return { regions, margin, protectedMargin, accessoryMargin, limbMargin, lowerMargin, lowerAgainstTop };
 }
 
 function colorBin(pixels, p) {
@@ -155,6 +160,30 @@ function recoverFabricEdges(pixels, mask, pending, regions, width, height) {
     }
 }
 
+function connectConfirmedClothing(pixels, mask, pending, regions, width, height) {
+    const queue = new Int32Array(mask.length);
+    let end = 0;
+    for (let p = 0; p < mask.length; p++) {
+        if (pending[p] === 2 && mask[p] >= 220 && regions[p] !== 4) queue[end++] = p;
+    }
+    function visit(p, q) {
+        if (pending[q] !== 5 || regions[p] !== regions[q]) return;
+        const i = p * 4, j = q * 4;
+        const red = pixels[i] - pixels[j], green = pixels[i + 1] - pixels[j + 1], blue = pixels[i + 2] - pixels[j + 2];
+        if (Math.abs(green) > 36 || Math.abs(red - green) > 14 || Math.abs(blue - green) > 14) return;
+        pending[q] = 6;
+        mask[q] = 225;
+        queue[end++] = q;
+    }
+    for (let i = 0; i < end; i++) {
+        const p = queue[i], x = p % width;
+        if (x) visit(p, p - 1);
+        if (x + 1 < width) visit(p, p + 1);
+        if (p >= width) visit(p, p - width);
+        if (p + width < mask.length) visit(p, p + width);
+    }
+}
+
 function mergeLowerLabels(mask, regions, width, height) {
     const seen = new Uint8Array(mask.length);
     const group = new Int32Array(mask.length);
@@ -184,6 +213,61 @@ function mergeLowerLabels(mask, regions, width, height) {
     }
 }
 
+function resolveDressLabels(mask, garments, pixels, width) {
+    const { regions, lowerMargin, lowerAgainstTop } = garments;
+    let upper = 0, lower = 0;
+    for (let p = 0; p < mask.length; p++) {
+        if (mask[p] < 160) continue;
+        if (regions[p] === 1 && lowerAgainstTop[p] < -1.5) upper++;
+        if (isLower(regions[p]) && lowerAgainstTop[p] > 1.5) lower++;
+    }
+    const minimum = Math.max(24, mask.length * .01);
+    if (Math.min(upper, lower) < minimum) return;
+
+    // When the model also finds distinct top and bottom garments, its dress
+    // class can straddle their boundary. Resolve these pixels from the lower
+    // class score and contiguous fabric before the host insets the part masks.
+    const queue = new Int32Array(mask.length);
+    let end = 0;
+    const belongsWithLower = p => mask[p] && regions[p] === 3 &&
+        lowerAgainstTop[p] >= -.2 && lowerMargin[p] >= -3.9;
+    for (let p = 0; p < mask.length; p++) {
+        if (mask[p] >= 160 && isLower(regions[p]) && lowerAgainstTop[p] > 1.5) queue[end++] = p;
+    }
+    function visit(p, q) {
+        if (!belongsWithLower(q)) return;
+        const i = p * 4, j = q * 4;
+        const green = pixels[i + 1] - pixels[j + 1];
+        if (Math.abs(green) > 38 || Math.abs(pixels[i] - pixels[j] - green) > 15 ||
+            Math.abs(pixels[i + 2] - pixels[j + 2] - green) > 15) return;
+        regions[q] = regions[p];
+        queue[end++] = q;
+    }
+    for (let i = 0; i < end; i++) {
+        const p = queue[i], x = p % width;
+        if (x) visit(p, p - 1);
+        if (x + 1 < width) visit(p, p + 1);
+        if (p >= width) visit(p, p - width);
+        if (p + width < mask.length) visit(p, p + width);
+    }
+
+    // Stitching and pocket edges can interrupt a color match. A short run
+    // bracketed by lower-garment pixels on the same scan line stays with them.
+    const maxGap = Math.max(2, Math.round(Math.max(width, mask.length / width) * .024));
+    const ambiguousLower = p => mask[p] && regions[p] === 3 &&
+        lowerAgainstTop[p] >= -.85 && lowerMargin[p] >= -3.9;
+    for (let row = 0; row < mask.length; row += width) {
+        for (let x = 1; x < width - 1; x++) {
+            const start = row + x;
+            if (!ambiguousLower(start) || !mask[start - 1] || !isLower(regions[start - 1])) continue;
+            while (x < width && ambiguousLower(row + x)) x++;
+            const end = row + x;
+            if (x === width || end - start > maxGap || !mask[end] || !isLower(regions[end])) continue;
+            regions.fill(regions[start - 1], start, end);
+        }
+    }
+}
+
 function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasManualLimit = false) {
     const person = portraitEvidence(selfie, width, height);
     if (!person.portrait && !hasManualLimit) return null;
@@ -200,7 +284,8 @@ function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasMa
             continue;
         }
         const body = person.body[p], clothing = person.clothes[p];
-        if ((body < .25 && clothing > -1.5) || garments.accessoryMargin[p] > 1.6 ||
+        const uncertainLimb = garments.limbMargin[p] > -.75 && margin < 2.8 && clothing < 3.9;
+        if (person.skin[p] || uncertainLimb || (body < .25 && clothing > -1.5) || garments.accessoryMargin[p] > 1.6 ||
             (garments.protectedMargin[p] > 1.8 && clothing < 2.4) || reject[colorBin(pixels, p)]) continue;
         const i = p * 4;
         const dark = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) < 78;
@@ -209,6 +294,11 @@ function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasMa
         } else if (clothing > .45 && margin > -2.8) {
             mask[p] = Math.round(Math.min(1, (clothing - .45) / 1.45) * 255);
             if (mask[p] >= 160) pending[p] = 2;
+        } else if (clothing > 2.5 && garments.accessoryMargin[p] < .35 &&
+            (garments.protectedMargin[p] < .7 || garments.protectedMargin[p] < 4.2 && pixels[i + 1] > 180)) {
+            // The portrait model still sees clothing when the other model loses a
+            // pale panel to background or mistakes a bright reflection for skin.
+            pending[p] = 5;
         } else if (dark && margin > 2.3) {
             pending[p] = 3;
         } else if (dark && garments.lowerMargin[p] > -2.6 && margin > -.4) {
@@ -224,6 +314,8 @@ function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasMa
     if (person.portrait) {
         connectFabric(mask, pending, regions, width, height);
         recoverFabricEdges(pixels, mask, pending, regions, width, height);
+        connectConfirmedClothing(pixels, mask, pending, regions, width, height);
+        resolveDressLabels(mask, garments, pixels, width);
         mergeLowerLabels(mask, regions, width, height);
     }
     for (let p = 0; p < mask.length; p++) {

@@ -70,7 +70,130 @@ function buildToneBands(rgba, mask, width, height, regions, reconstruct = false,
         }
     }
     finishFineFolds(rgba, mask, width, height, regions, bands);
+    preserveFormLighting(rgba, mask, width, height, regions, bands);
     return bands;
+}
+
+function preserveFormLighting(rgba, mask, width, height, regions, bands) {
+    const edge = Math.max(width, height);
+    const light = new Float32Array(mask.length);
+    const horizontal = new Float32Array(mask.length);
+    const vertical = new Float32Array(mask.length);
+    const edges = new Float32Array(mask.length);
+    for (let p = 0; p < mask.length; p++) {
+        if (mask[p] && rgba[p * 4 + 3] === 255) light[p] = luminance(rgba, p * 4);
+    }
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (!mask[p] || rgba[p * 4 + 3] !== 255) continue;
+        if (x) horizontal[p] = toneAffinity(p, p - 1, rgba, mask, light, regions, edges);
+        if (y) vertical[p] = toneAffinity(p, p - width, rgba, mask, light, regions, edges);
+    }
+    const surface = smoothTone(light, width, height, horizontal, vertical, Math.max(2, edge * .004));
+    const near = Math.max(2, Math.round(edge * .009));
+    const foldSpan = Math.max(3, Math.round(edge * .018));
+    const far = Math.max(near * 3, Math.round(edge * .049));
+    const directions = [[1, 0], [0, 1], [1, 1], [-1, 1]];
+    const weave = repeatedTexture(light, surface, mask, width, height, directions);
+    const radius = Math.max(6, edge * .051);
+    const fineDrift = smoothTone(bands.fine, width, height, horizontal, vertical, radius);
+    const coarseDrift = smoothTone(bands.coarse, width, height, horizontal, vertical, radius);
+    const ramp = new Float32Array(mask.length);
+    const localLight = new Float32Array(mask.length);
+    const valley = new Float32Array(mask.length);
+    const highlight = new Float32Array(mask.length);
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (!mask[p] || edges[p]) continue;
+        let slope = 0;
+        let crease = 0;
+        const lower = isLower(regions?.[p]);
+        for (const [dx, dy] of directions) {
+            if (dx && (x < far || x + far >= width) || dy && (y < far || y + far >= height)) continue;
+            const step = dx + dy * width;
+            const first = p - step * far, last = p + step * far;
+            if (!mask[first] || !mask[last] || isLower(regions?.[first]) !== lower || isLower(regions?.[last]) !== lower) continue;
+            const a = surface[p] - surface[first], b = surface[last] - surface[p];
+            const local = surface[p + step * near] - surface[p - step * near];
+            if (a * b > 0 && a * local > 0) {
+                const gradual = Math.min(1, Math.abs(local) / 2.5);
+                slope = Math.max(slope, gradual * Math.abs(a + b));
+            }
+            const ridgeLeft = p - step * foldSpan, ridgeRight = p + step * foldSpan;
+            if (!mask[ridgeLeft] || !mask[ridgeRight] || isLower(regions?.[ridgeLeft]) !== lower || isLower(regions?.[ridgeRight]) !== lower) continue;
+            const left = surface[ridgeLeft] - surface[p], right = surface[ridgeRight] - surface[p];
+            if (left * right > 0) crease = Math.max(crease, Math.min(Math.abs(left), Math.abs(right)));
+            if (left > 0 && right > 0) {
+                const a = surface[p - step * near] - surface[p], b = surface[p + step * near] - surface[p];
+                // A deep crease has a dark core with matching shoulders at both scales.
+                // Blending only one shoulder would lift the edge of a cast shadow.
+                const paired = Math.min(left, right, a * 2, b * 2);
+                const symmetry = Math.min(left, right) / Math.max(left, right);
+                valley[p] = Math.max(valley[p], Math.min(8, Math.max(0, paired - 10) * .33) * symmetry);
+            }
+            if (left < -10 && right < -10 && surface[p] > 174) {
+                const intensity = Math.min(1, (surface[p] - 174) / 37);
+                highlight[p] = Math.max(highlight[p], intensity * Math.min(1, (-Math.max(left, right) - 10) / 26));
+            }
+        }
+        localLight[p] = 1 - Math.min(1, Math.max(0, (crease - 3) / 9));
+        ramp[p] = Math.min(1, Math.max(0, (slope - Math.max(23, crease * 2)) / 16));
+    }
+    // A continuous lighting transition has shoulders on both sides. Extend
+    // protection a short distance along the same connected fabric.
+    const spread = smoothTone(ramp, width, height, horizontal, vertical, Math.max(6, edge * .028));
+    const creaseGuard = smoothTone(localLight, width, height, horizontal, vertical, Math.max(2, edge * .009));
+    const reflections = smoothTone(highlight, width, height, horizontal, vertical, Math.max(2, edge * .009));
+    const fabric = smoothTone(surface, width, height, horizontal, vertical, Math.max(5, edge * .038));
+    for (let p = 0; p < mask.length; p++) {
+        if (!mask[p] || edges[p]) continue;
+        const lightConfidence = creaseGuard[p];
+        const stableLight = Math.min(1, spread[p] * 3.3) * (.45 + .55 * lightConfidence);
+        // Remove broad exposure drift from the final correction, after the
+        // fine and coarse passes have accumulated. Never invert a correction.
+        const fine = bands.fine[p], coarse = bands.coarse[p];
+        const fineOffset = Math.min(Math.abs(fine), Math.max(0, Math.sign(fine) * fineDrift[p]));
+        const coarseOffset = Math.min(Math.abs(coarse), Math.max(0, Math.sign(coarse) * coarseDrift[p]));
+        const fineDelta = (fine - Math.sign(fine) * .27 * lightConfidence * fineOffset) * (1 - .99 * stableLight);
+        const coarseDelta = (coarse - Math.sign(coarse) * .56 * lightConfidence * coarseOffset) * (1 - .99 * stableLight);
+        const observed = fabric[p] - surface[p];
+        const combined = fineDelta + coarseDelta;
+        // When both bands address the same fold, cap their combined
+        // correction so sharpening in the opposite direction cannot undo it.
+        const agreement = Math.min(Math.abs(fineDelta), Math.abs(coarseDelta));
+        const measuredDepth = combined > 0 && observed > 2 ? valley[p] * (1 - stableLight) : 0;
+        const correctionLimit = 2 + Math.abs(observed) * 1.27 + measuredDepth * 1.3;
+        const limit = fineDelta * coarseDelta > 0
+            ? 1 - Math.min(1, agreement / 3) * Math.max(0, 1 - correctionLimit / Math.abs(combined))
+            : 1;
+        const textureProtection = weave[p] * (1 - Math.min(1, valley[p] / 8) * .85);
+        const highlightProtection = 1 - .83 * Math.max(highlight[p], reflections[p]);
+        bands.fine[p] = fineDelta * limit * (1 - .8 * textureProtection) * (fineDelta < 0 ? highlightProtection : 1);
+        bands.coarse[p] = coarseDelta * limit * (1 - .31 * textureProtection) *
+            (coarseDelta < 0 ? highlightProtection : 1);
+    }
+}
+
+function repeatedTexture(light, surface, mask, width, height, directions) {
+    const edge = Math.max(width, height);
+    const signal = light.map((value, p) => value - surface[p]);
+    const periodic = new Float32Array(mask.length);
+    // Use several spacings because thread and knitted ridge widths vary in the image.
+    const lags = [.003, .0055, .0085].map(fraction => Math.max(2, Math.round(edge * fraction)));
+    const margin = Math.max(...lags) * 2;
+    for (let y = margin; y < height - margin; y++) for (let x = margin, p = y * width + margin; x < width - margin; x++, p++) {
+        if (!mask[p] || Math.abs(signal[p]) < 1.8) continue;
+        const polarity = Math.sign(signal[p]);
+        for (const [dx, dy] of directions) {
+            for (const lag of lags) {
+                const step = (dx + dy * width) * lag;
+                if (!mask[p - step * 2] || !mask[p - step] || !mask[p + step] || !mask[p + step * 2]) continue;
+                const repeat = Math.min(polarity * signal[p], polarity * signal[p - step * 2], polarity * signal[p + step * 2],
+                    -polarity * signal[p - step], -polarity * signal[p + step]);
+                periodic[p] = Math.max(periodic[p], Math.min(1, Math.max(0, (repeat - 1.6) / 3)));
+            }
+        }
+    }
+    const density = boxBlur(periodic, width, height, Math.max(2, Math.round(edge * .009)));
+    return density.map(value => Math.min(1, value * 7));
 }
 
 function finishFineFolds(rgba, mask, width, height, regions, bands) {

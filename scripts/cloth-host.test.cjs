@@ -154,6 +154,68 @@ test("portrait scope excludes occluders and preserves connected dark fabric", ()
     assert.ok(buildClothingScope(frame, limit, atr, noPortrait, true)?.mask.some(Boolean));
 });
 
+test("portrait-supported fabric follows connected color while excluding nearby limbs and disconnected background", () => {
+    const width = 48, height = 48, count = width * height;
+    const pixels = new Uint8ClampedArray(count * 4);
+    const atr = new Float32Array(count * 18).fill(-5);
+    const selfie = new Float32Array(count * 6);
+    const limit = new Uint8Array(count).fill(255);
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        const garment = x >= 6 && x < 36 && y >= 10 && y < 34;
+        const pale = garment && x >= 17;
+        const hand = x >= 25 && x < 30 && y >= 24 && y < 28;
+        const face = x >= 15 && x < 31 && y < 8;
+        const falseCloth = x >= 39 && y > 16 && y < 30;
+        const crossedColor = x >= 36 && x < 38 && y >= 16 && y < 30;
+        pixels.set(face ? [178, 117, 81, 255] : hand ? [128, 100, 170, 255] :
+            crossedColor ? [195, 206, 111, 255] : [198, 212, 225, 255], p * 4);
+        selfie[p * 6 + (face ? 2 : garment || falseCloth || crossedColor ? 4 : 0)] = hand ? 3.6 : 4;
+        atr[4 * count + p] = 2;
+        atr[(hand ? 14 : pale || falseCloth || crossedColor ? 0 : garment ? 4 : 0) * count + p] = hand ? 2.4 : 6;
+    }
+    const { buildClothingScope } = require("../src/retouch/clothScope");
+    const at = (x, y) => y * width + x;
+    limit[at(23, 18)] = 0;
+    const scope = buildClothingScope({ pixels, width, height }, limit, atr, selfie);
+    assert.ok(scope.mask[at(32, 18)] >= 220, "recover a panel far from the model's original garment seed");
+    for (const point of [[27, 26], [23, 18], [16, 4], [37, 20], [43, 20]]) {
+        assert.equal(scope.mask[at(...point)], 0, `protected point ${point.join(",")}`);
+    }
+});
+
+test("dress-class ambiguity joins the adjacent lower garment while a one-piece dress keeps its label", () => {
+    const width = 48, height = 48, count = width * height;
+    const { buildClothingScope } = require("../src/retouch/clothScope");
+    const at = (x, y) => y * width + x;
+    function scopeFor(separates) {
+        const pixels = new Uint8ClampedArray(count * 4);
+        const atr = new Float32Array(count * 18).fill(-4);
+        const selfie = new Float32Array(count * 6);
+        for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+            const garment = x >= 8 && x < 40 && y >= 9 && y < 44;
+            const top = garment && y < 26;
+            const face = x >= 15 && x < 31 && y < 6;
+            const confidentLower = garment && !top && x >= 30;
+            const label = garment ? separates && top ? 4 : separates && confidentLower ? 6 : 7 : 0;
+            pixels.set(face ? [184, 120, 83, 255] : top ? [212, 192, 182, 255] : [97, 140, 161, 255], p * 4);
+            selfie[p * 6 + (face ? 2 : garment ? 4 : 0)] = 4;
+            atr[label * count + p] = 6;
+            if (label === 7 && !top) atr[6 * count + p] = 4;
+            if (separates && garment && x === 22 && y >= 32 && y < 40) atr[4 * count + p] = 4.5;
+        }
+        return buildClothingScope({ pixels, width, height }, new Uint8Array(count).fill(255), atr, selfie);
+    }
+    const separates = scopeFor(true);
+    assert.equal(separates.regions[at(14, 17)], 1);
+    assert.equal(separates.regions[at(14, 35)], 2);
+    assert.equal(separates.regions[at(22, 35)], 2, "ambiguous seam stays with the surrounding lower garment");
+    assert.equal(separates.mask[at(14, 35)], 255);
+    assert.equal(separates.mask[at(24, 4)], 0);
+    const dress = scopeFor(false);
+    assert.equal(dress.regions[at(14, 17)], 3);
+    assert.equal(dress.regions[at(14, 35)], 3);
+});
+
 test("wrinkle correction separates print contrast from same-color shading", () => {
     const width = 320, height = 128;
     const mask = new Uint8Array(width * height).fill(255);
@@ -268,6 +330,41 @@ test("strong fine-only finish clears shallow ripples beside a hard cast shadow",
         const right = left + 4;
         assert.ok(output[left + 1] - output[right + 1] >= 36);
     }
+});
+
+test("strong fine and coarse correction preserves a soft diagonal shadow and still treats short folds", () => {
+    const width = 460, height = 334;
+    const mask = new Uint8Array(width * height).fill(255);
+    const rgba = new Uint8Array(mask.length * 4);
+    const clean = new Uint8Array(mask.length);
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        const distance = (x - 174 - y * .46) / 14;
+        const shadow = 37 * Math.tanh(distance);
+        const drape = 26 * Math.exp(-((x - 355) ** 2) / 4000);
+        const weave = y % 2 ? 2 : 0;
+        clean[p] = Math.round(152 - shadow + drape + weave);
+        const fold = y < 145 && x < 147 ? 9 * Math.sin((x + y * .26) / 4.1) : 0;
+        const value = clean[p] + Math.round(fold);
+        rgba.set([value + 9, value, value + 4, 255], p * 4);
+    }
+    const bands = buildToneBands(rgba, mask, width, height, null, true);
+    const field = combineToneBands(bands, { fine: 100, coarse: 100 });
+    const output = renderTone(rgba, width, height, field, width, height, mask, 100);
+    let shadowError = 0, samples = 0, foldBefore = 0, foldAfter = 0;
+    for (let y = 168; y < 285; y++) for (let x = 45; x < 411; x++) {
+        const p = y * width + x;
+        const distance = Math.abs(x - 174 - y * .46);
+        if (distance > 27) continue;
+        shadowError += Math.abs(output[p * 4 + 1] - clean[p]);
+        samples++;
+    }
+    for (let y = 35; y < 115; y++) for (let x = 48; x < 112; x++) {
+        const p = y * width + x;
+        foldBefore += Math.abs(rgba[p * 4 + 1] - clean[p]);
+        foldAfter += Math.abs(output[p * 4 + 1] - clean[p]);
+    }
+    assert.ok(shadowError / samples <= 1.15, `shadow gradient error: ${shadowError / samples}`);
+    assert.ok(foldAfter < foldBefore * .62, `remaining wrinkle amplitude: ${foldAfter / foldBefore}`);
 });
 
 test("AI relief uses the clean candidate's fold lighting and retains original fabric texture and color", () => {
