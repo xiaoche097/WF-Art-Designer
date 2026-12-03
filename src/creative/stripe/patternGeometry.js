@@ -14,13 +14,14 @@ function sampleBounds(frame, roi) {
         bottom: Math.min(frame.height, Math.ceil((roi.y + roi.height) * frame.height)) };
 }
 
-function dotComponents(classes, width, height, type) {
+function dotComponents(classes, width, height, type, mask) {
     const seen = new Uint8Array(classes.length);
     const queue = new Uint32Array(classes.length);
     const centers = [];
     for (let p = 0; p < classes.length; p++) {
         if (seen[p] || classes[p] !== type) continue;
         let end = 1, sumX = 0, sumY = 0, left = width, right = 0, top = height, bottom = 0;
+        let clipped = false;
         queue[0] = p;
         seen[p] = 1;
         for (let q = 0; q < end; q++) {
@@ -29,13 +30,14 @@ function dotComponents(classes, width, height, type) {
             left = Math.min(left, x); right = Math.max(right, x);
             top = Math.min(top, y); bottom = Math.max(bottom, y);
             for (const adjacent of [x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, index - width, index + width]) {
+                if (mask && adjacent >= 0 && adjacent < seen.length && mask[adjacent] < 240) clipped = true;
                 if (adjacent >= 0 && adjacent < seen.length && !seen[adjacent] && classes[adjacent] === type) {
                     seen[adjacent] = 1;
                     queue[end++] = adjacent;
                 }
             }
         }
-        if (left === 0 || right === width - 1 || top === 0 || bottom === height - 1 || end < 5) continue;
+        if (clipped || left === 0 || right === width - 1 || top === 0 || bottom === height - 1 || end < 5) continue;
         const w = right - left + 1, h = bottom - top + 1;
         if (Math.min(w, h) / Math.max(w, h) < .65 || end / (w * h) < .52 || end / (w * h) > .94) continue;
         centers.push({ x: sumX / end, y: sumY / end, diameter: Math.sqrt(end * 4 / Math.PI) });
@@ -124,24 +126,28 @@ export function analyzeDots(frame, roi) {
         anchor: { x: point.x + left, y: point.y + top } };
 }
 
-export function measurePattern(frame, roi, type) {
-    return type === "dot" ? analyzeDots(frame, roi) : analyzeStripes(frame, roi);
+export function measurePattern(frame, roi, type, options) {
+    return type === "dot" ? analyzeDots(frame, roi) : analyzeStripes(frame, roi, options);
 }
 
 export function verifyPattern(frame, roi, spec) {
     const measured = measurePattern(frame, roi, spec.type);
     const near = (found, target) => Math.abs(found - target) <= Math.max(1, target * .05);
+    const similarColor = (found, target) => rgb(found).every((value, c) => Math.abs(value - rgb(target)[c]) <= 24);
     if (measured.reason) return { measured, ok: false };
     if (spec.type === "dot") {
         const ok = near(measured.diameter, spec.diameter) && measured.stagger === spec.stagger &&
+            similarColor(measured.foreground, spec.foreground) && similarColor(measured.background, spec.background) &&
             ((near(measured.spacingX, spec.spacingX) && near(measured.spacingY, spec.spacingY)) ||
                 (near(measured.spacingY, spec.spacingX) && near(measured.spacingX, spec.spacingY)));
         return { measured, ok };
     }
     const actual = measured.bands, wanted = spec.bands;
     const ok = near(stripePeriodOf(actual), spec.period) && actual.length === wanted.length &&
-        actual.some((_, offset) => [1, -1].some(direction => wanted.every((band, index) =>
-            near(actual[wrap(offset + index * direction, actual.length)].width, band.width))));
+        actual.some((_, offset) => [1, -1].some(direction => wanted.every((band, index) => {
+            const match = actual[wrap(offset + index * direction, actual.length)];
+            return near(match.width, band.width) && similarColor(match.color, band.color);
+        })));
     return { measured, ok };
 }
 
@@ -156,6 +162,7 @@ export function patternSampler(spec, layout, roi, width, height) {
         Math.sin(2 * (tile.angle - layout.angle) * Math.PI / 180) / 2) || [];
     const bend = bends.length >= 5 ? (bends.at(-1) - bends[0]) * .55 : 0;
     const half = Math.max(1, roi.width * width * .45);
+    const edgeWidth = (Math.abs(Math.cos(theta)) + Math.abs(Math.sin(theta))) / 2;
     return (x, y) => {
         const dx = x - anchor.x, dy = y - anchor.y;
         const tangent = -dx * Math.sin(theta) + dy * Math.cos(theta);
@@ -163,8 +170,16 @@ export function patternSampler(spec, layout, roi, width, height) {
         const u = dx * Math.cos(theta) + dy * Math.sin(theta) - bend * excess ** 2 / (half + excess);
         if (spec.type === "stripe") {
             let phase = wrap(u, spec.period);
-            for (const band of indices) {
-                if (phase < band.width) return band.rgb;
+            for (let b = 0; b < indices.length; b++) {
+                const band = indices[b];
+                if (phase < band.width) {
+                    const right = band.width - phase;
+                    const distance = Math.min(phase, right);
+                    if (distance >= edgeWidth) return band.rgb;
+                    const neighbor = indices[wrap(b + (phase < right ? -1 : 1), indices.length)].rgb;
+                    const mix = .5 * (1 - distance / edgeWidth);
+                    return band.rgb.map((value, c) => value + (neighbor[c] - value) * mix);
+                }
                 phase -= band.width;
             }
             return indices.at(-1).rgb;
@@ -176,6 +191,44 @@ export function patternSampler(spec, layout, roi, width, height) {
     };
 }
 
+function originalDotCoverage(frame, mask, measured, diameter) {
+    const { width, height, data } = frame;
+    const background = rgb(measured.background), foreground = rgb(measured.foreground);
+    const axis = foreground.map((value, c) => value - background[c]);
+    const threshold = axis.reduce((sum, value) => sum + value * value / 2, 0);
+    const classes = new Uint8Array(mask.length);
+    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
+        if (mask[p] < 240 || data[i + 3] < 240) continue;
+        const score = axis[0] * (data[i] - background[0]) + axis[1] * (data[i + 1] - background[1]) +
+            axis[2] * (data[i + 2] - background[2]);
+        if (score >= threshold) classes[p] = 1;
+    }
+    const centers = dotComponents(classes, width, height, 1, mask)
+        .filter(dot => Math.abs(dot.diameter - measured.diameter) <= Math.max(2, measured.diameter * .28));
+    if (centers.length < 5) throw Error("衣片中的完整波点不足，请扩大选区或选择边界清晰的衣片");
+    const gap = diameter + 2;
+    for (let i = 0; i < centers.length; i++) for (let j = 0; j < i; j++) {
+        const dx = centers[i].x - centers[j].x, dy = centers[i].y - centers[j].y;
+        if (Math.abs(dx) < gap && Math.abs(dy) < gap && dx * dx + dy * dy < gap * gap) {
+            throw Error("放大后部分波点边缘会重叠，请减小直径以保留原间距");
+        }
+    }
+    const coverage = new Float32Array(mask.length).fill(-1);
+    const radius = diameter / 2;
+    for (const dot of centers) {
+        const reach = Math.max(radius, dot.diameter / 2 + 1.5);
+        for (let y = Math.max(0, Math.floor(dot.y - reach)); y <= Math.min(height - 1, Math.ceil(dot.y + reach)); y++) {
+            for (let x = Math.max(0, Math.floor(dot.x - reach)); x <= Math.min(width - 1, Math.ceil(dot.x + reach)); x++) {
+                const distance = Math.hypot(x - dot.x, y - dot.y);
+                if (distance > reach) continue;
+                const p = y * width + x;
+                coverage[p] = Math.max(coverage[p], Math.min(1, Math.max(0, radius + .5 - distance)));
+            }
+        }
+    }
+    return { coverage, count: centers.length };
+}
+
 export function renderPattern(frame, mask, roi, spec, layout, original) {
     const { width, height, data } = frame;
     const sample = patternSampler(spec, layout, roi, width, height);
@@ -183,23 +236,37 @@ export function renderPattern(frame, mask, roi, spec, layout, original) {
     const colors = original?.bands?.map(band => rgb(band.color)) ??
         (original?.foreground ? [rgb(original.foreground), rgb(original.background)] : []);
     const tones = colors.map(color => light(...color));
-    const originalLight = (i, target) => {
-        let base = target, least = Infinity;
+    const resizedDots = spec.keepCenters ? originalDotCoverage(frame, mask, original, spec.diameter) : null;
+    const originalColor = i => {
+        let closest = 0, least = Infinity;
         for (let c = 0; c < colors.length; c++) {
             const dr = data[i] - colors[c][0], dg = data[i + 1] - colors[c][1], db = data[i + 2] - colors[c][2];
             const score = .26 * (dr + dg + db) ** 2 + (dr - dg) ** 2 + (db - dg) ** 2;
-            if (score < least) { least = score; base = tones[c]; }
+            if (score < least) { least = score; closest = c; }
         }
-        return base;
+        return closest;
     };
+    const classes = tones.length ? new Uint8Array(mask.length) : null;
     const field = new Float32Array(mask.length);
     const weighted = new Float32Array(mask.length);
     const window = Math.max(3, Math.min(36, Math.round((spec.period ?? spec.spacingX) / 2)));
-    const fallback = tones.length ? 0 : sample(width / 2, height / 2).reduce((sum, value) => sum + value, 0) / 3;
+    const box = sampleBounds(frame, roi);
+    let baselineSum = 0, baselineCount = 0;
+    if (!tones.length) {
+        for (let y = box.top; y < box.bottom; y++) for (let x = box.left; x < box.right; x++) {
+            const p = y * width + x, i = p * 4;
+            if (!mask[p]) continue;
+            baselineSum += light(data[i], data[i + 1], data[i + 2]) * mask[p];
+            baselineCount += mask[p];
+        }
+        if (!baselineCount) throw Error("图一测量框需要与衣片选区重叠");
+    }
+    const fallback = baselineCount ? baselineSum / baselineCount : 0;
     for (let p = 0; p < field.length; p++) {
         if (!mask[p]) continue;
         const i = p * 4, value = light(data[i], data[i + 1], data[i + 2]);
-        field[p] = value - originalLight(i, fallback);
+        if (classes) classes[p] = originalColor(i);
+        field[p] = value - (classes ? tones[classes[p]] : fallback);
         weighted[p] = field[p] * mask[p] / 255;
     }
     const integral = (values, alpha = false) => {
@@ -214,21 +281,30 @@ export function renderPattern(frame, mask, roi, spec, layout, original) {
         return table;
     };
     const colorSum = integral(weighted), area = integral(mask, true);
+    const foreground = resizedDots && rgb(spec.foreground);
+    const background = resizedDots && rgb(spec.background);
     const rectSum = (table, x0, y0, x1, y1) =>
         table[y1 * (width + 1) + x1] - table[y0 * (width + 1) + x1] -
         table[y1 * (width + 1) + x0] + table[y0 * (width + 1) + x0];
     for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
-        if (!mask[p]) continue;
+        if (!mask[p] || resizedDots && resizedDots.coverage[p] < 0) continue;
         const i = p * 4;
         const x0 = Math.max(0, x - window), y0 = Math.max(0, y - window);
         const x1 = Math.min(width, x + window + 1), y1 = Math.min(height, y + window + 1);
         const average = rectSum(colorSum, x0, y0, x1, y1) / Math.max(.01, rectSum(area, x0, y0, x1, y1));
-        const detail = tones.length ? Math.max(-15, Math.min(15, field[p] - average)) * .65 : 0;
+        const atOldEdge = classes && (x > 0 && mask[p - 1] && classes[p] !== classes[p - 1] ||
+            x + 1 < width && mask[p + 1] && classes[p] !== classes[p + 1] ||
+            y > 0 && mask[p - width] && classes[p] !== classes[p - width] ||
+            y + 1 < height && mask[p + width] && classes[p] !== classes[p + width]);
+        const detail = classes && !atOldEdge ? Math.max(-15, Math.min(15, field[p] - average)) * .60 : 0;
         const shade = Math.max(-72, Math.min(72, average * (tones.length ? .92 : .45) + detail));
-        const color = sample(x + .5, y + .5);
-        for (let c = 0; c < 3; c++) result[i + c] = color[c] + shade;
+        const color = resizedDots ? background : sample(x + .5, y + .5);
+        const amount = resizedDots ? resizedDots.coverage[p] : 0;
+        for (let c = 0; c < 3; c++) {
+            result[i + c] = color[c] + shade + (resizedDots ? (foreground[c] - background[c]) * amount : 0);
+        }
     }
-    return { width, height, data: result };
+    return { width, height, data: result, resizedDots: resizedDots?.count };
 }
 
 export function blendPattern(frame, candidate, mask) {

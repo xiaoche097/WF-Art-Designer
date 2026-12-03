@@ -3,9 +3,11 @@ const GEMINI_WIDE_RATIOS = [...GEMINI_RATIOS, "1:4", "4:1", "1:8", "8:1"];
 const GPT_IMAGE_SIZES = ["1024x1024", "1024x1536", "1536x1024"];
 const NANO_BANANA_21_SIZES = ["1K", "2K", "4K"];
 const GPT_TIER_RATIOS = ["1:1", "1:2", "2:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "5:4", "4:5", "21:9", "9:21"];
-const SEEDREAM_50_PIXELS = {
+const SEEDREAM_PIXELS = {
     "1K": { "1:1": "1024x1024", "9:16": "800x1424", "16:9": "1424x800", "3:4": "864x1152", "4:3": "1152x864",
         "3:2": "1248x832", "2:3": "832x1248", "21:9": "1568x672" },
+    "1.5K": { "1:1": "1536x1536", "9:16": "1152x2048", "16:9": "2048x1152", "3:4": "1344x1792", "4:3": "1792x1344",
+        "3:2": "1872x1248", "2:3": "1248x1872", "21:9": "2352x1008" },
     "2K": { "1:1": "2048x2048", "9:16": "1584x2816", "16:9": "2816x1584", "3:4": "1776x2368", "4:3": "2368x1776",
         "3:2": "2496x1664", "2:3": "1664x2496", "21:9": "3136x1344" },
 };
@@ -74,8 +76,12 @@ function tierProfile(model, protocol) {
             openAiSizeMode: protocol === "openai" ? "gpt-pixels" : undefined, autoSize: false, autoRatio: false };
     }
     if (/^doubao-seedream-5-0-pro-260628$/i.test(name)) {
-        return { sizes: Object.keys(SEEDREAM_50_PIXELS), ratios: Object.keys(SEEDREAM_50_PIXELS["2K"]),
+        return { sizes: ["1K", "2K"], ratios: Object.keys(SEEDREAM_PIXELS["2K"]),
             openAiSizeMode: protocol === "openai" ? "seedream-pixels" : undefined, autoSize: false, autoRatio: true };
+    }
+    if (protocol === "openai" && /^doubao-seedream-5[.-]5-261028$/i.test(name)) {
+        return { sizes: Object.keys(SEEDREAM_PIXELS), ratios: Object.keys(SEEDREAM_PIXELS["1K"]),
+            openAiSizeMode: "seedream-pixels", defaultSize: "1K", autoSize: false, autoRatio: true };
     }
     return null;
 }
@@ -120,8 +126,8 @@ export function resolveModelImageSelection(options, saved, protocol) {
     const size = sizes.includes(saved?.size) ? saved.size : "";
     const ratio = ratios.includes(saved?.aspectRatio) ? saved.aspectRatio : "";
     if (options?.usesTiers) {
-        const { autoSize, autoRatio } = options;
-        return { size: size || (autoSize && saved?.size === "" ? "" : sizes.includes("2K") ? "2K" : sizes[0] || ""),
+        const { autoSize, autoRatio, defaultSize = "2K" } = options;
+        return { size: size || (autoSize && saved?.size === "" ? "" : sizes.includes(defaultSize) ? defaultSize : sizes[0] || ""),
             aspectRatio: ratio || (autoRatio ? "" : ratios[0] || ""), sizes, ratios, autoSize, autoRatio };
     }
     if (protocol !== "openai") return { size, aspectRatio: ratio, sizes, ratios };
@@ -136,7 +142,7 @@ export function openAiImageSizeFields({ size, aspectRatio, openAiSizeMode }) {
         return { ...(aspectRatio ? { size: aspectRatio } : {}), ...(size ? { resolution: size } : {}) };
     }
     if (openAiSizeMode === "seedream-pixels") {
-        const pixels = SEEDREAM_50_PIXELS[size]?.[aspectRatio];
+        const pixels = SEEDREAM_PIXELS[size]?.[aspectRatio];
         return size ? { size: pixels || size } : {};
     }
     if (openAiSizeMode === "gpt-pixels") {

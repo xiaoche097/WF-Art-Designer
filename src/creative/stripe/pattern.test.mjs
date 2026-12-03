@@ -58,3 +58,53 @@ test("measures dots, detects a wrong AI size, and corrects dots and stripes with
         }
     }
 });
+
+test("replaces a flat garment with the reference stripe colors and band widths at the entered scale", () => {
+    const reference = { type: "stripe", period: 32, bands: [
+        { width: 7, color: "#8d2835" }, { width: 11, color: "#e4d8a0" }, { width: 14, color: "#245269" },
+    ] };
+    const measured = measurePattern(fixture(reference), roi, "stripe");
+    assert.equal(measured.reason, undefined);
+    const spec = resolvePatternSpec({ instruction: "", type: "stripe", source: "reference", piece: "",
+        measured, pixelsPerReferencePixel: 1, size: 40, unit: "px" });
+    const width = 252, height = 244;
+    const frame = { width, height, data: Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => i % 4 === 3 ? 255 : 160) };
+    const mask = new Uint8Array(width * height).fill(255);
+    const rendered = renderPattern(frame, mask, roi, spec, { angle: 0 }, null);
+    assert.equal(spec.period, 40);
+    assert.ok(verifyPattern(rendered, roi, spec).ok);
+    assert.equal(verifyPattern(rendered, roi, { ...spec, bands: spec.bands.map(band => ({ ...band, color: "#ffffff" })) }).ok, false);
+});
+
+test("expands and shrinks existing dots on their original centers, including a shifted dot", () => {
+    const base = { ...dots, stagger: false };
+    const width = 252, height = 244;
+    const centers = Array.from({ length: 42 }, (_, i) => [24 + i % 6 * 34 + (i === 20 ? 3 : 0), 26 + Math.floor(i / 6) * 24]);
+    const frame = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
+        frame.data.set(centers.some(([cx, cy]) => Math.hypot(x - cx, y - cy) <= 4.5) ? [237, 224, 213, 255] : [89, 64, 59, 255], i);
+    }
+    const measured = measurePattern(frame, roi, "dot");
+    assert.equal(measured.reason, undefined);
+    const mask = new Uint8Array(width * height).fill(255);
+    for (const size of [5, 14]) {
+        const spec = resolvePatternSpec({ instruction: "", type: "dot", source: "original", piece: "",
+            measured, pixelsPerReferencePixel: 1, size, unit: "px" });
+        const result = renderPattern(frame, mask, roi, spec, measured, measured);
+        assert.equal(result.resizedDots, centers.length);
+        assert.equal(spec.spacingX, measured.spacingX);
+        assert.equal(spec.spacingY, measured.spacingY);
+        for (const [cx, cy] of centers) {
+            let total = 0, sx = 0, sy = 0;
+            for (let y = cy - 8; y <= cy + 8; y++) for (let x = cx - 8; x <= cx + 8; x++) {
+                if (result.data[(y * width + x) * 4] < 163) continue;
+                total++;
+                sx += x;
+                sy += y;
+            }
+            assert.equal(sx / total, cx);
+            assert.equal(sy / total, cy);
+            assert.ok(Math.abs(Math.sqrt(4 * total / Math.PI) - size) <= 1);
+        }
+    }
+});

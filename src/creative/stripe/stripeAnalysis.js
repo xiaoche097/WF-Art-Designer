@@ -89,6 +89,10 @@ export function analyzeStripes(frame, roi, { angle, colors, sourceWidth = frame.
     const { normal, profile, measurement } = result;
     const bands = measureStripeBands(profile, measurement.period, colors);
     if (!bands.length) return { reason: "颜色边界无法可靠分离。请避开阴影、褶皱和接缝，或调整颜色数。" };
+    const heading = direction(normal);
+    // Preserve the color sequence when the fitted normal points against the
+    // canonical direction used by the pattern renderer.
+    if (Math.cos(normal - (heading - 90) * Math.PI / 180) < 0) bands.reverse();
     const scale = 1 / Math.hypot(Math.cos(normal) * width / sourceWidth, Math.sin(normal) * height / sourceHeight);
     const field = [];
     for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
@@ -98,5 +102,5 @@ export function analyzeStripes(frame, roi, { angle, colors, sourceWidth = frame.
         field.push({ angle: direction(patch.angle), coherence: patch.coherence });
     }
     return { bands: bands.map(band => ({ ...band, width: band.width * scale })), period: measurement.period * scale,
-        angle: direction(normal), correlation: measurement.correlation, field, sampledScale: scale };
+        angle: heading, correlation: measurement.correlation, field, sampledScale: scale };
 }

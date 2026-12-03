@@ -28,10 +28,8 @@ function readDimension(text, field, baseline) {
     return { value: values[0] ?? baseline, count: matches.length };
 }
 
-export function resolvePatternSpec({ instruction, type, source, piece, measured, pixelsPerReferencePixel }) {
+export function resolvePatternSpec({ instruction, type, source, piece, measured, pixelsPerReferencePixel, size, unit = "percent" }) {
     const text = instruction.normalize("NFKC").replace(/％/g, "%");
-    if (!piece.trim()) throw Error("请填写作用衣片，例如衣身或左袖");
-    if (!text.trim()) throw Error("请输入精准提示词");
     if ((type === "stripe" && /波点|圆点/.test(text)) || (type === "dot" && /条纹/.test(text))) throw Error("提示词中的纹理类型与面板选择冲突");
     if (source === "original" && /(?:图\s*2|图二)/.test(text)) throw Error("提示词提到了图二，请选择图二作为纹理来源");
     const namedPiece = /(?:编辑区域|作用衣片|只处理)\s*[:：]\s*([^，。；\n]+)/.exec(text)?.[1]?.trim();
@@ -39,23 +37,33 @@ export function resolvePatternSpec({ instruction, type, source, piece, measured,
     const baseline = Number(pixelsPerReferencePixel);
     if (!Number.isFinite(baseline) || baseline <= 0) throw Error("请填写图二到图一的像素比例");
     const clauses = text.match(/\d+(?:\.\d+)?\s*(?:%|倍|px|像素)/gi) || [];
+    const entered = size != null && String(size).trim() !== "";
+    const targetSize = original => entered ? Number(size) * (unit === "px" ? 1 : original / 100) : original;
+    const pieceName = piece.trim() || "当前衣片";
     if (type === "stripe") {
-        const period = stripePeriodOf(measured.bands) * baseline;
+        const measuredPeriod = stripePeriodOf(measured.bands);
+        const period = measuredPeriod * baseline;
         const width = readDimension(text, "stripe", period);
-        if (width.count !== clauses.length || (!width.count && source === "original")) throw Error("请明确尺寸，例如「条纹宽度缩小 30%」或「条纹周期设为 24 px」");
-        const bands = measured.bands.map(band => ({ ...band, width: band.width / stripePeriodOf(measured.bands) * width.value }));
-        if (!Number.isFinite(width.value) || bands.some(band => band.width < 2) || width.value > 512) throw Error("目标条纹超出可测范围，每条至少 2 px，周期最多 512 px");
-        return { type, piece: piece.trim(), bands, period: width.value };
+        if (width.count !== clauses.length) throw Error("请明确尺寸，例如「条纹宽度缩小 30%」或「条纹周期设为 24 px」");
+        const value = entered ? targetSize(period) : width.value;
+        if (entered && width.count && Math.abs(width.value - value) > .01) throw Error("数值设置和提示词中的条纹尺寸不一致");
+        const bands = measured.bands.map(band => ({ ...band, width: band.width / measuredPeriod * value }));
+        if (!Number.isFinite(value) || bands.some(band => band.width < 2) || value > 512) throw Error("目标条纹超出可测范围，每条至少 2 px，周期最多 512 px");
+        return { type, piece: pieceName, bands, period: value };
     }
-    const size = readDimension(text, "dot", measured.diameter * baseline);
+    const diameter = measured.diameter * baseline;
+    const dot = readDimension(text, "dot", diameter);
     const gap = readDimension(text, "gap", measured.spacingX * baseline);
-    if (size.count + gap.count !== clauses.length || (!size.count && !gap.count && source === "original")) throw Error("请明确尺寸，例如「波点直径放大 1.5 倍，间距不变」");
+    if (dot.count + gap.count !== clauses.length) throw Error("请明确尺寸，例如「波点直径放大 1.5 倍，间距不变」");
+    const value = entered ? targetSize(diameter) : dot.value;
+    if (entered && dot.count && Math.abs(dot.value - value) > .01) throw Error("数值设置和提示词中的波点直径不一致");
     const spacingY = gap.value * measured.spacingY / measured.spacingX;
-    if (!Number.isFinite(size.value) || !Number.isFinite(gap.value) || size.value < 3 ||
-        Math.max(gap.value, spacingY) > 512 || Math.min(gap.value, spacingY) - size.value < 2) {
+    const neighbor = measured.stagger ? Math.min(gap.value, spacingY * 2, Math.hypot(gap.value / 2, spacingY)) : Math.min(gap.value, spacingY);
+    if (!Number.isFinite(value) || !Number.isFinite(gap.value) || value < 3 || Math.max(gap.value, spacingY) > 512 || neighbor - value < 2) {
         throw Error("目标波点超出可测范围，直径至少 3 px，两点边缘至少相隔 2 px，间距最多 512 px");
     }
-    return { type, piece: piece.trim(), diameter: size.value, spacingX: gap.value, spacingY, stagger: measured.stagger,
+    return { type, piece: pieceName, diameter: value, spacingX: gap.value, spacingY, stagger: measured.stagger,
+        keepCenters: source === "original" && Math.abs(gap.value - measured.spacingX * baseline) <= .01,
         foreground: measured.foreground, background: measured.background };
 }
 

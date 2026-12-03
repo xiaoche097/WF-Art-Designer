@@ -129,6 +129,23 @@ test("Zhiying uses model-specific options and defaults to 2K when supported", ()
         { sizes: ["1024x1536"], ratios: ["2:3"] });
 });
 
+test("Seedream 5.5 defaults to 1K and auto ratio and retains valid model selections", () => {
+    const model = "zhiying/doubao-seedream-5-5-261028";
+    const options = readModelImageOptions({}, model, "openai");
+    assert.deepEqual(options.sizes, ["1K", "1.5K", "2K"]);
+    assert.deepEqual(options.ratios, ["1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "21:9"]);
+    const initial = resolveModelImageSelection(options, { background: "auto" }, "openai");
+    assert.equal(initial.size, "1K");
+    assert.equal(initial.aspectRatio, "");
+    assert.equal(initial.autoRatio, true);
+    const saved = resolveModelImageSelection(options, { size: "1.5K", aspectRatio: "9:16" }, "openai");
+    assert.equal(saved.size, "1.5K");
+    assert.equal(saved.aspectRatio, "9:16");
+    const restricted = readModelImageOptions({ supported_resolutions: ["2K"], supported_ratios: ["3:4"] }, model, "openai");
+    assert.equal(resolveModelImageSelection(restricted, null, "openai").size, "2K");
+    assert.deepEqual(restricted.ratios, ["3:4"]);
+});
+
 test("Zhiying tiers and ratios use the request encoding for each model", async context => {
     const original = globalThis.fetch;
     context.after(() => { globalThis.fetch = original; });
@@ -163,4 +180,12 @@ test("Zhiying tiers and ratios use the request encoding for each model", async c
         assert.equal(w * rh, h * rw);
         assert.ok(w % 16 === 0 && h % 16 === 0 && Math.max(w,h) <= 3840 && w*h >= 655360 && w*h <= 8294400);
     }
+    const model = "doubao-seedream-5-5-261028";
+    const { openAiSizeMode } = readModelImageOptions(null, model, "openai");
+    const config = { baseUrl: "https://provider.example", apiKey: "test-key", protocol: "openai" };
+    await runBananaImage(config, { model, openAiSizeMode, prompt: "test", size: "1K", aspectRatio: "", background: "auto" });
+    await runBananaImage(config, { model, openAiSizeMode, prompt: "test", size: "1.5K", aspectRatio: "9:16" }, { base64: "AQID" });
+    assert.equal(requests[4].size, "1K");
+    assert.equal(requests[4].background, undefined);
+    assert.equal(requests[5].size, "1152x2048");
 });

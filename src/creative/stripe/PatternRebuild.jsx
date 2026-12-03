@@ -30,7 +30,9 @@ export function PatternRebuild({ Region, imageRequestRef, inPhotoshop }) {
     const [source, setSource] = useState("original");
     const [piece, setPiece] = useState("");
     const [instruction, setInstruction] = useState("");
-    const [ratio, setRatio] = useState("");
+    const [ratio, setRatio] = useState("1");
+    const [size, setSize] = useState("");
+    const [unit, setUnit] = useState("percent");
     const [angle, setAngle] = useState("");
     const [masks, setMasks] = useState(null);
     const [layerId, setLayerId] = useState("");
@@ -80,7 +82,7 @@ export function PatternRebuild({ Region, imageRequestRef, inPhotoshop }) {
             if (forReference) {
                 setReference(next);
                 setReferenceRoi(initialRoi);
-                setRatio("");
+                setRatio("1");
             } else {
                 setTarget({ id: null, title: file.name, frame: next.frame,
                     mask: Uint8ClampedArray.from({ length: next.frame.width * next.frame.height }, (_, p) => next.frame.data[p * 4 + 3]) });
@@ -96,23 +98,25 @@ export function PatternRebuild({ Region, imageRequestRef, inPhotoshop }) {
             setPrepared(null);
             setResult(null);
             await new Promise(resolve => setTimeout(resolve, 0));
-            const original = measurePattern(maskedFrame(target.frame, target.mask), targetRoi, type);
+            const headingOverride = angle.trim() === "" ? undefined : Number(angle);
+            if (headingOverride !== undefined && (!Number.isFinite(headingOverride) || Math.abs(headingOverride) > 180)) {
+                throw Error("衣片方向必须在 -180° 到 180° 之间");
+            }
+            const original = measurePattern(maskedFrame(target.frame, target.mask), targetRoi, type, { angle: headingOverride });
             const fromReference = source === "reference";
             if (fromReference && !reference) throw Error("请先导入图二并框选一块平整的纹理");
             const measured = fromReference ? measurePattern(reference.frame, referenceRoi, type) : original;
             if (measured.reason) throw Error(measured.reason);
-            if (original.reason && angle.trim() === "") throw Error("图一在该区域无可测的同类印花，请手动确认纹理方向");
             const u = (measured.angle || 0) * Math.PI / 180 + (type === "stripe" ? -Math.PI / 2 : 0);
             const nativeScale = fromReference ? 1 / Math.hypot(
                 Math.cos(u) * reference.frame.width / reference.sourceWidth,
                 Math.sin(u) * reference.frame.height / reference.sourceHeight) : 1;
-            const spec = resolvePatternSpec({ instruction, type, piece, source, measured,
+            const spec = resolvePatternSpec({ instruction, type, piece, source, measured, size, unit,
                 pixelsPerReferencePixel: fromReference ? nativeScale * Number(ratio) : 1 });
             const layout = !original.reason ? original : { angle: measured.angle };
-            const heading = angle.trim() !== "" ? Number(angle) : layout.angle;
-            if (!Number.isFinite(heading) || Math.abs(heading) > 180) throw Error("衣片方向必须在 -180° 到 180° 之间");
+            const heading = headingOverride ?? layout.angle;
             const candidate = renderPattern(target.frame, target.mask, targetRoi, spec,
-                heading === layout.angle ? layout : { angle: heading }, original.reason ? null : original);
+                heading === layout.angle ? layout : { ...layout, angle: heading, field: undefined }, original.reason ? null : original);
             const preview = blendPattern(target.frame, candidate, target.mask);
             const verification = verifyPattern(maskedFrame(preview, target.mask), targetRoi, spec);
             setPrepared({ spec, candidate, preview, verification,
@@ -183,13 +187,15 @@ export function PatternRebuild({ Region, imageRequestRef, inPhotoshop }) {
                         setResult(null);
                     })}>扫描图层蒙版</button>
                 </div>
-                {masks && <label>衣片范围<select value={layerId} disabled={!!busy} onChange={event => update(setLayerId, event.target.value)}>
+                {masks && <label>衣片范围<select value={layerId} disabled={!!busy} onChange={event => {
+                    update(setLayerId, event.target.value);
+                    setTarget(null);
+                }}>
                     <option value="">Photoshop 当前选区</option>
                     {masks.map(mask => <option key={mask.id} value={mask.id}>{mask.name}</option>)}
                 </select></label>}
             </> : <label>导入裁好的图一衣片（预览）<input type="file" accept="image/png,image/jpeg,image/webp,.psd,.psb" disabled={!!busy} onChange={readFile(false)} /></label>}
             {target && <>
-                <label>作用衣片<input value={piece} maxLength={60} disabled={!!busy} onChange={event => update(setPiece, event.target.value)} placeholder="例如左袖" /></label>
                 <p>在图一拖框标记平整的测量区域。写入范围以 Photoshop 选区或蒙版为准。</p>
                 <Region image={target} roi={targetRoi} onChange={busy ? ignore : value => update(setTargetRoi, value)} label="图一衣片测量范围" />
             </>}
@@ -202,30 +208,51 @@ export function PatternRebuild({ Region, imageRequestRef, inPhotoshop }) {
                         onChange={event => update(setRatio, event.target.value)} placeholder="同尺度时填写 1" /></label>
                 </>}
             </>}
-            <label>图一纹理方向（°）<input type="number" min="-180" max="180" step="any" value={angle} disabled={!!busy}
-                onChange={event => update(setAngle, event.target.value)} placeholder="自动，0° 为水平" /></label>
-            <label>精准提示词<textarea rows={4} value={instruction} disabled={!!busy} onChange={event => update(setInstruction, event.target.value)}
-                placeholder={type === "stripe" ? "条纹宽度缩小 30%，保留衣片光影" : "波点直径放大 1.5 倍，间距保持原样"} /></label>
+            <div className="wfa-creative-buttons">
+                <label>尺寸单位<select value={unit} disabled={!!busy} onChange={event => {
+                    update(setUnit, event.target.value);
+                    setSize("");
+                }}>
+                    <option value="percent">缩放百分比</option><option value="px">目标像素</option>
+                </select></label>
+                <label>{type === "stripe" ? "条纹周期" : "波点直径"}（{unit === "px" ? "px" : "%"}）
+                    <input type="number" min="0.01" step="any" value={size} disabled={!!busy}
+                        onChange={event => update(setSize, event.target.value)} placeholder={unit === "percent" ? "100" : "沿用测量值"} />
+                </label>
+            </div>
+            {type === "dot" && source === "original" && <p>默认保留原圆心和间距，只调整完整波点的直径。</p>}
+            <details><summary>方向与提示词</summary>
+                {(type === "stripe" || source === "reference") &&
+                    <label>纹理方向（°）<input type="number" min="-180" max="180" step="any" value={angle} disabled={!!busy}
+                        onChange={event => update(setAngle, event.target.value)} placeholder="自动，0° 为水平" /></label>}
+                <label>作用衣片<input value={piece} maxLength={60} disabled={!!busy} onChange={event => update(setPiece, event.target.value)} placeholder="例如左袖（选填）" /></label>
+                <label>精准提示词<textarea rows={3} value={instruction} disabled={!!busy} onChange={event => update(setInstruction, event.target.value)}
+                    placeholder={type === "stripe" ? "例如条纹宽度缩小 30%" : "例如波点直径放大 1.5 倍，间距不变"} /></label>
+            </details>
             <button type="button" disabled={!!busy || !target || source === "reference" && !reference} onClick={prepare}>计算尺寸并预览</button>
         </section>
         {prepared && <section className="wfa-creative-card">
             <h3>{kind[type]}目标尺寸</h3>
             <p>{describePattern(prepared.spec)}</p>
-            <p>{prepared.verification.ok ? "本地预览的尺寸已通过校验" : prepared.verification.measured.reason || "本地预览的尺寸未通过校验"}</p>
-            <details><summary>提交给模型的完整指令</summary><textarea aria-label="完整指令" rows={6} readOnly value={prepared.prompt} /></details>
+            {prepared.candidate.resizedDots && <p>已按原圆心调整 {prepared.candidate.resizedDots} 个完整波点。</p>}
+            {!prepared.candidate.resizedDots &&
+                <p>{prepared.verification.ok ? "预览复测通过" : "已按目标数值绘制，请核对印花与衣片边缘。"}</p>}
             <div className="wfa-pattern-compare">
                 <figure><figcaption>原图</figcaption><Preview frame={target.frame} label="原图衣片" /></figure>
                 <figure><figcaption>{result ? "已校验结果" : "尺寸预览"}</figcaption><Preview frame={shown} label="重构结果衣片" /></figure>
             </div>
-            <p>织影模型 · {currentModel || "尚未选择"}</p>
             <div className="wfa-creative-buttons">
-                <button type="button" className="wfa-creative-primary" disabled={!!busy} onClick={generate}>生成并校验</button>
+                {type === "stripe" && source === "original" && referenceModelId(currentModel) &&
+                    <button type="button" disabled={!!busy} onClick={generate}>AI 试修并校验</button>}
+                {result && <button type="button" disabled={!!busy} onClick={() => setResult(null)}>使用本地预览</button>}
                 {activeRun.current && <button type="button" onClick={() => { activeRun.current.abort(); setBusy("正在取消…"); }}>取消生成</button>}
-                {inPhotoshop && <button type="button" disabled={!!busy || !result || !target.id}
+                {inPhotoshop && <button type="button" className="wfa-creative-primary" disabled={!!busy || !target.id}
                     onClick={() => run("正在写入 Photoshop 图层…", async () => {
-                        await invoke("cloth.apply", { id: target.id, patternPixels: encodePixels(result.candidate.data) });
+                        const pixels = (result?.candidate ?? prepared.candidate).data;
+                        await invoke("cloth.apply", { id: target.id, patternPixels: encodePixels(pixels) });
                         setNotice("已写入独立图层");
                         setResult(null);
+                        setPrepared(null);
                     })}>写入 Photoshop 新图层</button>}
             </div>
         </section>}
