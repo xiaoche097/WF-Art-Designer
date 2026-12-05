@@ -259,12 +259,24 @@
     return { enabled: true, opacity: amount, hue, saturation, referenceSaturation, mapped };
   }
 
-  // 完整 mode1 管线（对应原 fitMode mode1 分支）：底层手动（对比/阴影/高光）→ softModel 曲线 → fill75 着色 → 顶层手动（色相/饱和度）→ colorize
+  function solidFillSettings(options, mode, colorStrength) {
+    if (options.solidFill === undefined && mode === 'mode2') {
+      return { opacity: Math.round(.35 * colorStrength * 255) / 255, fillOpacity: 1 };
+    }
+    return { opacity: colorStrength, fillOpacity: options.solidFill === undefined
+      ? Math.round(.75 * 255) / 255 : clamp(options.solidFill, 0, 1) };
+  }
+
+  function solidMix({ opacity, fillOpacity }) {
+    return opacity * Math.round(fillOpacity * 255) / 255;
+  }
+
+  // 完整 mode1 管线：底层手动 → softModel 曲线 → 纯色填充 → 顶层手动 → colorize
   function buildPipeline(stats, options = {}) {
     const base = softModel(stats, options);
     const fillRGB = base.target.map(v => Math.round(clamp(v))),
       cs = base.same ? 0 : Math.round(clamp(options.colorStrength === undefined ? 1 : options.colorStrength, 0, 1) * 255) / 255,
-      amount = cs * Math.round(.75 * 255) / 255;
+      amount = solidMix(solidFillSettings(options, 'mode1', cs));
     const tone = manualColorModel(options), colorize = colorizationModel(stats, options);
     const bottom = tone.adjustments.filter(a => ['contrast', 'shadows', 'highlights'].includes(a.kind)),
       top = tone.adjustments.filter(a => !['contrast', 'shadows', 'highlights'].includes(a.kind));
@@ -315,7 +327,7 @@
       st = stats.src.tone, rt = stats.ref.tone,
       nearest = (t, q) => t.qs.reduce((b, v, i) => Math.abs(v - q) < Math.abs(t.qs[b] - q) ? i : b, 0),
       blut = curveLUT(light.bright), cs = light.same ? 0 : Math.round(csInput * 255) / 255,
-      fillRGB = light.target.map(v => Math.round(clamp(v))), fillOpacity = Math.round(.35 * cs * 255) / 255;
+      fillRGB = light.target.map(v => Math.round(clamp(v))), solid = solidFillSettings(options, 'mode2', cs);
     const middle = rgb => light.same || ls === 0 ? rgb.slice() : setLum(rgb, lum(...rgb.map(v => blut[Math.floor(clamp(v))])));
     const adjustment = { type: 'selective color', mode: 'absolute' };
     for (const range of SELECTIVE_RANGES) adjustment[range] = { c: 0, m: 0, y: 0, k: 0 };
@@ -362,9 +374,9 @@
     }
     const mapped = rgb => {
       const mid = middle(rgb), selected = selectiveColorRGB(mid, adjustment), out = mid.map((v, c) => v + (selected[c] - v) * cs);
-      return tint(out, fillOpacity);
+      return tint(out, solidMix(solid));
     };
-    return { ...light, cs, fillRGB, fillOpacity, adjustment, mapped, method: 'mode2-absolute-selective-color-fill35' };
+    return { ...light, cs, fillRGB, solid, adjustment, mapped, method: 'mode2-absolute-selective-color' };
   }
 
   function mode2LightModel(stats, options = {}) {
@@ -561,7 +573,8 @@
     const base = mode === 'mode2' ? mode2Model(stats, options) : mode === 'mode3' ? mode3Model(stats, options) : mode === 'mode4' ? mode4Model(stats, options) : softModel(stats, options);
     const fillRGB = base.target.map(v => Math.round(clamp(v))),
       cs = base.same ? 0 : Math.round(clamp(options.colorStrength === undefined ? 1 : options.colorStrength, 0, 1) * 255) / 255,
-      amount = mode === 'mode1' ? cs * Math.round(.75 * 255) / 255 : 0;
+      solid = mode === 'mode1' ? solidFillSettings(options, mode, cs) : base.solid,
+      amount = mode === 'mode1' ? solidMix(solid) : 0;
     const tone = manualColorModel(options), colorize = colorizationModel(stats, options);
     const bottom = tone.adjustments.filter(a => ['contrast', 'shadows', 'highlights'].includes(a.kind)),
       top = tone.adjustments.filter(a => !['contrast', 'shadows', 'highlights'].includes(a.kind));
@@ -578,7 +591,7 @@
       if (colorize.enabled && colorize.opacity) out = colorize.mapped(out);
       return out;
     };
-    return { base, transform, tone, colorize, method: base.method, mode };
+    return { base, transform, tone, colorize, method: base.method, mode, solid };
   }
 
 
@@ -841,13 +854,12 @@
       }
     }
     add('柔和明暗—曲线', 'curves', 'luminosity', { channels: [base.bright] });
-    const cs = base.same ? 0 : Math.round(clamp(options.colorStrength === undefined ? 1 : options.colorStrength, 0, 1) * 255) / 255;
     if (pipe.mode === 'mode1') {
       add('主色匹配—RGB曲线', 'curves', 'color', { channels: [identityCurve(), ...base.channels] });
-      add('颜色增强—纯色填充75%', 'solid', 'color', { rgb: base.target.map(v => Math.round(clamp(v))) }, cs, Math.round(.75 * 255) / 255);
+      add('颜色增强—纯色填充', 'solid', 'color', { rgb: base.target.map(v => Math.round(clamp(v))) }, pipe.solid.opacity, pipe.solid.fillOpacity);
     } else if (pipe.mode === 'mode2') {
       add('参考颜色—可选颜色（绝对）', 'selectiveColor', 'normal', { adjustment: base.adjustment }, base.cs);
-      add('颜色辅助—纯色填充35%', 'solid', 'color', { rgb: base.fillRGB }, base.fillOpacity);
+      add('颜色辅助—纯色填充', 'solid', 'color', { rgb: base.fillRGB }, pipe.solid.opacity, pipe.solid.fillOpacity);
     } else if (pipe.mode === 'mode3') {
       add('参考明暗色阶—渐变映射', 'gradientMap', 'normal', { stops: base.colorStops }, base.cs);
     } else {

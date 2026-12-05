@@ -62,6 +62,11 @@
 .wfa-retouch figure { min-width: 0; margin: 0; text-align: center; }
 .wfa-retouch canvas { display: block; width: 100%; height: auto; border-radius: 4px; background: rgba(128, 143, 168, .16); }
 .wfa-retouch-reference { position: relative; }
+.wfa-retouch-reference .wfa-retouch-sample-mask { position: absolute; inset: 0; background: transparent; pointer-events: none; }
+.wfa-retouch-area-toggle, .wfa-retouch-swatch { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 6px; }
+.wfa-retouch-swatch > span:first-child { width: 16px; height: 16px; flex: 0 0 16px; border: 1px solid #8e9ebc; border-radius: 4px; }
+.wfa-retouch-collisions { min-width: 0; margin: 0; border: 1px solid #7183a1; border-radius: 6px; }
+.wfa-retouch-collisions .wfa-retouch-actions { margin: 6px 0; }
 .wfa-retouch-reference canvas { cursor: crosshair; touch-action: none; }
 .wfa-retouch canvas.wfa-cloth-preview { cursor: crosshair; touch-action: none; }
 .wfa-cloth-tool > .wfa-retouch-actions > button { flex: 1 1 120px; min-height: 40px; }

@@ -137,25 +137,63 @@ function ClothWorkspace({ frame }) {
     </PreviewComparison>;
 }
 
-function RecolorWorkspace({ frame, before, after }) {
-    const close = () => window.uxpHost?.postMessage({ type: "clothPreview.cancel", nonce: frame.nonce });
+function RecolorWorkspace({ frame, before, weight }) {
+    const [settings, setSettings] = useState(frame.settings);
+    const [preview, setPreview] = useState(() => ({
+        settings, image: renderRecolorPreview(before, weight, frame.stats, settings),
+    }));
+    const [error, setError] = useState("");
+    const send = (type, extra) => window.uxpHost?.postMessage({ type, nonce: frame.nonce, ...extra });
+    const close = () => send("clothPreview.cancel");
     useLayoutEffect(() => {
         const escape = event => { if (event.key === "Escape") close(); };
+        const receive = ({ data }) => { if (data?.type === "clothPreview.error") setError(data.message); };
         window.addEventListener("keydown", escape);
-        return () => window.removeEventListener("keydown", escape);
+        window.addEventListener("message", receive);
+        return () => {
+            window.removeEventListener("keydown", escape);
+            window.removeEventListener("message", receive);
+        };
     }, []);
-    const { sku, mode, strength } = frame.label;
-    return <PreviewComparison before={before} after={after.data} afterLabel="调色效果" reference={frame.reference}
+    useLayoutEffect(() => {
+        if (preview.settings === settings) return;
+        const timer = setTimeout(() => {
+            try {
+                setPreview({ settings, image: renderRecolorPreview(before, weight, frame.stats, settings) });
+                setError("");
+            } catch (failure) {
+                setError(failure.message || String(failure));
+            }
+        }, 65);
+        return () => clearTimeout(timer);
+    }, [settings, preview, before, weight, frame.stats]);
+
+    function range(label, field) {
+        const percent = Math.round(settings[field] * 100);
+        return <label className="wfa-cloth-strength">
+            <span>{label} <output>{percent}%</output></span>
+            <input type="range" aria-label={label} min="0" max="100" value={percent}
+                onChange={event => setSettings({ ...settings, [field]: Number(event.currentTarget.value) / 100 })} />
+        </label>;
+    }
+
+    return <PreviewComparison before={before} after={preview.image.data} afterLabel="调色效果" reference={frame.reference}
         footer={<>
             <span>预览 {before.width} × {before.height}</span>
-            <button type="button" onClick={close}>关闭预览</button>
+            <div>
+                <button type="button" onClick={close}>取消</button>
+                <button type="button" className="cloth-confirm" disabled={preview.settings !== settings}
+                    onClick={() => send("clothPreview.confirm", { settings })}>保存到当前 SKU</button>
+            </div>
         </>}>
         <h1>批量调色预览</h1>
         <dl className="cloth-recolor-details">
-            <dt>SKU</dt><dd>{sku}</dd>
-            <dt>调色方式</dt><dd>{mode}</dd>
-            <dt>颜色强度</dt><dd>{strength}%</dd>
+            <dt>SKU</dt><dd>{frame.label.sku}</dd>
+            <dt>调色方式</dt><dd>{frame.label.mode}</dd>
         </dl>
+        {range("颜色强度", "colorStrength")}
+        {settings.solidFill !== undefined && range("纯色填充", "solidFill")}
+        {error && <p role="alert">{error}</p>}
     </PreviewComparison>;
 }
 
@@ -165,8 +203,7 @@ try {
     if (payload.kind === "recolor") {
         document.title = "批量调色预览";
         const { image, weight } = readRecolorSample(payload.sample);
-        const after = renderRecolorPreview(image, weight, payload.stats, payload.settings);
-        ReactDOM.render(<RecolorWorkspace frame={payload} before={image} after={after} />, root);
+        ReactDOM.render(<RecolorWorkspace frame={payload} before={image} weight={weight} />, root);
     } else {
         const mask = decode(payload.mask);
         ReactDOM.render(<ClothWorkspace frame={{ ...payload, pixels: decode(payload.rgba), mask,

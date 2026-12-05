@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
@@ -14,6 +14,18 @@ const MODES = [
     ["mode4", "通道混合"],
 ];
 const LIMIT = 40;
+const skuKey = name => name.trim().normalize("NFC").toLowerCase();
+const needsReview = ref => Boolean(ref.stats?.uncertain && !ref.confirmed);
+
+function solidFillFor(reference) {
+    if (reference?.mode === "mode1") return reference.solidFill ?? 100;
+    if (reference?.mode === "mode2") return reference.solidFill ?? 35;
+    return undefined;
+}
+
+function recolorSettings(mode, strength, fill) {
+    return { matchMode: mode, colorStrength: strength / 100, solidFill: fill === undefined ? undefined : fill / 100 };
+}
 
 function CanvasImage({ image, label, canvasProps }) {
     const canvasRef = useRef(null);
@@ -35,8 +47,21 @@ function rectangle(a, b) {
 function ReferencePreview({ reference, onRegion, disabled }) {
     const start = useRef(null);
     const [draft, setDraft] = useState(null);
+    const [showArea, setShowArea] = useState(true);
     const { image } = reference;
-    const region = draft || reference.region;
+    const region = draft || (showArea && reference.region);
+    const overlay = useMemo(() => {
+        if (!showArea || !reference.sampleMask || draft) return null;
+        const data = new Uint8ClampedArray(image.width * image.height * 4);
+        for (let p = 0; p < reference.sampleMask.length; p++) {
+            const i = p * 4;
+            data[i] = 72;
+            data[i + 1] = 151;
+            data[i + 2] = 255;
+            data[i + 3] = reference.sampleMask[p] * .36;
+        }
+        return { width: image.width, height: image.height, data };
+    }, [showArea, reference.sampleMask, draft, image]);
     function point(event) {
         const rect = event.currentTarget.getBoundingClientRect();
         return {
@@ -44,7 +69,7 @@ function ReferencePreview({ reference, onRegion, disabled }) {
             y: Math.max(0, Math.min(image.height, Math.round((event.clientY - rect.top) * image.height / rect.height))),
         };
     }
-    return (
+    return <>
         <div className="wfa-retouch-reference">
             <CanvasImage image={image} label="参考图，拖动框选服装取色" canvasProps={{
                 onPointerDown: event => {
@@ -64,12 +89,17 @@ function ReferencePreview({ reference, onRegion, disabled }) {
                 },
                 onPointerCancel: () => { start.current = null; setDraft(null); },
             }} />
+            {overlay && <CanvasImage image={overlay} label="自动取色范围" canvasProps={{ className: "wfa-retouch-sample-mask" }} />}
             {region && <span aria-hidden="true" className="wfa-retouch-region" style={{
                 left: `${region.x / image.width * 100}%`, top: `${region.y / image.height * 100}%`,
                 width: `${region.width / image.width * 100}%`, height: `${region.height / image.height * 100}%`,
             }} />}
         </div>
-    );
+        {(reference.sampleMask || reference.region) && <label className="wfa-retouch-area-toggle">
+            <input type="checkbox" checked={showArea} onChange={event => setShowArea(event.target.checked)} />
+            显示取色范围
+        </label>}
+    </>;
 }
 
 function BatchRecolor({ connected }) {
@@ -81,15 +111,24 @@ function BatchRecolor({ connected }) {
     const [preview, setPreview] = useState(null);
     const [notice, setNotice] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [choosingCollision, setChoosingCollision] = useState(false);
     const lock = useRef(false);
     const nextId = useRef(0);
     const current = references.find(ref => ref.id === selected);
     const currentStats = current?.stats;
     const currentMode = current?.mode;
     const currentStrength = current?.strength;
+    const currentFill = solidFillFor(current);
     const comparison = preview?.source === source && preview?.stats === currentStats &&
-        preview?.mode === currentMode && preview?.strength === currentStrength ? preview : null;
-    const ready = references.filter(ref => ref.enabled && ref.stats && ref.name.trim());
+        preview?.mode === currentMode && preview?.strength === currentStrength && preview?.fill === currentFill ? preview : null;
+    const enabled = references.filter(ref => ref.enabled);
+    const ready = enabled.filter(ref => ref.stats && !needsReview(ref) && ref.name.trim());
+    const duplicateNames = new Set(ready.map(ref => skuKey(ref.name))).size < ready.length;
+    const conflicts = ready.flatMap(ref => {
+        const matches = source?.existingSkus.filter(group => skuKey(group.name) === skuKey(ref.name)) ?? [];
+        return matches.length ? [{ name: ref.name.trim(), updatable: matches.length === 1 && matches[0].managed }] : [];
+    });
+    const canWrite = !busy && source && ready.length > 0 && ready.length === enabled.length && !duplicateNames;
 
     useEffect(() => {
         if (!source || !currentStats) {
@@ -97,18 +136,17 @@ function BatchRecolor({ connected }) {
             return;
         }
         const timer = setTimeout(() => {
-            const identity = { source, stats: currentStats, mode: currentMode, strength: currentStrength };
+            const identity = { source, stats: currentStats, mode: currentMode, strength: currentStrength, fill: currentFill };
             try {
-                const image = renderRecolorPreview(source.image, source.weight, { src: source.stats, ref: currentStats }, {
-                    matchMode: currentMode, colorStrength: currentStrength / 100,
-                });
+                const image = renderRecolorPreview(source.image, source.weight, { src: source.stats, ref: currentStats },
+                    recolorSettings(currentMode, currentStrength, currentFill));
                 setPreview({ ...identity, image });
             } catch (error) {
                 setPreview({ ...identity, error: error.message || String(error) });
             }
         }, 80);
         return () => clearTimeout(timer);
-    }, [source, currentStats, currentMode, currentStrength]);
+    }, [source, currentStats, currentMode, currentStrength, currentFill]);
 
     function notify(text, error = false) { setNotice({ text, error }); }
 
@@ -130,11 +168,21 @@ function BatchRecolor({ connected }) {
     function clearSource() {
         setSource(null);
         setPreview(null);
-        setReferences(items => items.map(ref => ({ ...ref, stats: null, message: "" })));
+        setChoosingCollision(false);
+        setReferences(items => items.map(ref => ({ ...ref, stats: null, sampleMask: null, confirmed: false, failed: false, message: "" })));
     }
 
     function updateReference(id, changes) {
+        setChoosingCollision(false);
         setReferences(items => items.map(ref => ref.id === id ? { ...ref, ...changes } : ref));
+    }
+
+    function syncSettings() {
+        setReferences(items => items.map(ref => ref.enabled ? {
+            ...ref, mode: currentMode, strength: currentStrength,
+            ...(currentFill === undefined ? {} : { solidFill: currentFill }),
+        } : ref));
+        notify(`已同步调色参数到 ${enabled.length} 个勾选的 SKU。`);
     }
 
     function scanDocument() {
@@ -156,7 +204,8 @@ function BatchRecolor({ connected }) {
             const target = { docId: document.docId, layerId: Number(groupId) };
             const sample = await invoke("retouch.read", target);
             const { image, weight } = readRecolorSample(sample);
-            setSource({ target, revision: sample.revision, image, weight, stats: recolor.analyzeSource(image, weight) });
+            setSource({ target, revision: sample.revision, existingSkus: sample.existingSkus ?? [],
+                image, weight, stats: recolor.analyzeSource(image, weight) });
             notify("已读取原图，可以分析参考图。");
         });
     }
@@ -196,15 +245,16 @@ function BatchRecolor({ connected }) {
                 notify(`正在分析 ${ref.name}…`);
                 await new Promise(resolve => setTimeout(resolve, 0));
                 try {
-                    const stats = ref.region
+                    const { selection, ...stats } = ref.region
                         ? recolor.analyzeReference(ref.image, ref.region)
                         : recolor.analyzeReferenceAuto(source.image.width, source.image.height, source.weight, ref.image);
-                    // The native recipe uses color statistics only.
-                    delete stats.selection;
-                    analyzed.push({ ...ref, stats, message: stats.uncertain ? "请核对自动取色，必要时手动框选" : ref.region ? "手动取色完成" : "自动取色完成" });
+                    const sampleMask = selection && Uint8Array.from({ length: ref.image.width * ref.image.height },
+                        (_, p) => selection.data[p * 4 + 3]);
+                    analyzed.push({ ...ref, stats, sampleMask, confirmed: false,
+                        message: stats.uncertain ? "自动取色待确认" : ref.region ? "手动取色完成" : "自动取色完成" });
                     count++;
                 } catch (error) {
-                    analyzed.push({ ...ref, stats: null, message: error.message, failed: true });
+                    analyzed.push({ ...ref, stats: null, sampleMask: null, confirmed: false, message: error.message, failed: true });
                 }
             }
             setReferences(analyzed.map(ref => ref.stats ? { ...ref, failed: false } : ref));
@@ -212,35 +262,42 @@ function BatchRecolor({ connected }) {
         });
     }
 
-    function settings(ref) {
-        return { matchMode: ref.mode, colorStrength: ref.strength / 100 };
-    }
-
     function openPreview() {
         run("正在打开调色大图…", async () => {
             const { data, width, height } = await referenceFromFile(current.file, 960);
             const url = await rgbaToBase64PNG(data, width, height);
-            await invoke("retouch.previewDialog", {
+            const confirmed = await invoke("retouch.previewDialog", {
                 target: { ...source.target, revision: source.revision },
                 stats: { src: source.stats, ref: current.stats },
-                settings: settings(current),
+                settings: recolorSettings(currentMode, currentStrength, currentFill),
                 reference: { url, width, height },
                 label: { sku: current.name || "当前 SKU", mode: MODES.find(([id]) => id === current.mode)?.[1],
-                    strength: current.strength },
+                    strength: current.strength, fill: currentFill },
             });
-            setNotice(null);
+            if (confirmed) {
+                updateReference(current.id, {
+                    strength: Math.round(confirmed.colorStrength * 100),
+                    ...(confirmed.solidFill === undefined ? {} : { solidFill: Math.round(confirmed.solidFill * 100) }),
+                });
+                notify(`已保存「${current.name || "当前 SKU"}」的预览参数。`);
+            } else setNotice(null);
         });
     }
 
-    function apply() {
+    function apply(collision) {
+        setChoosingCollision(false);
         run("正在创建 Photoshop 调整层…", async () => {
             const items = ready.map(ref => ({
                 name: ref.name.trim(),
-                recipe: recolor.buildNativeRecipe({ src: source.stats, ref: ref.stats }, settings(ref)),
+                recipe: recolor.buildNativeRecipe({ src: source.stats, ref: ref.stats },
+                    recolorSettings(ref.mode, ref.strength, solidFillFor(ref))),
             }));
-            const result = await invoke("retouch.apply", { ...source.target, items });
-            clearSource();
-            notify(`已在「${result.layerName}」创建 ${result.count} 个可编辑 SKU 组。首组可见，其余可在图层面板切换。`);
+            const result = await invoke("retouch.apply", { ...source.target, revision: source.revision, collision, items });
+            if (Number.isInteger(result.source?.revision)) {
+                setSource({ ...source, ...result.source });
+            } else clearSource();
+            const updated = result.updated ? `其中 ${result.updated} 个同名旧组已隐藏备份。` : "";
+            notify(`已写入 ${result.count} 个可编辑 SKU 组。${updated}首组可见，其余可在图层面板切换。`);
         });
     }
 
@@ -278,6 +335,7 @@ function BatchRecolor({ connected }) {
                             </button>
                             <button type="button" aria-label={`移除 ${ref.name}`} disabled={busy} onClick={() => {
                                 const remaining = references.filter(item => item.id !== ref.id);
+                                setChoosingCollision(false);
                                 setReferences(remaining);
                                 if (ref.id === selected) setSelected(remaining[0]?.id ?? null);
                             }}>×</button>
@@ -297,12 +355,26 @@ function BatchRecolor({ connected }) {
                                 <input type="range" min="0" max="100" value={current.strength} disabled={busy} onChange={event => updateReference(current.id, { strength: Number(event.target.value) })} />
                             </label>
                         </div>
+                        {currentFill !== undefined && <label className="wfa-retouch-field">
+                            <span>纯色填充 {currentFill}%</span>
+                            <input type="range" aria-label="纯色填充" min="0" max="100" value={currentFill} disabled={busy}
+                                onChange={event => updateReference(current.id, { solidFill: Number(event.target.value) })} />
+                        </label>}
+                        {enabled.some(ref => ref.id !== current.id) && <button type="button" disabled={busy} onClick={syncSettings}>
+                            将当前参数应用到勾选的 SKU
+                        </button>}
                         <p className="wfa-retouch-hint">自动取色有偏差时，可在参考图上拖框选中服装区域。</p>
                         <div className="wfa-retouch-images" role="group" aria-label={`${current.name || "当前 SKU"} 图像对比`}>
                             <figure>
                                 <figcaption>SKU 参考图</figcaption>
                                 <ReferencePreview key={current.id} reference={current} disabled={busy}
-                                    onRegion={region => updateReference(current.id, { region, stats: null, message: "", failed: false })} />
+                                    onRegion={region => updateReference(current.id, {
+                                        region, stats: null, sampleMask: null, confirmed: false, message: "", failed: false,
+                                    })} />
+                                {currentStats && <div className="wfa-retouch-swatch">
+                                    <span aria-hidden="true" style={{ backgroundColor: `rgb(${currentStats.rgb.join(",")})` }} />
+                                    <span>取色色样 {currentStats.coverage === undefined ? "" : `· 覆盖参考图 ${currentStats.coverage}%`}</span>
+                                </div>}
                             </figure>
                             <figure>
                                 <figcaption>调色效果</figcaption>
@@ -312,16 +384,34 @@ function BatchRecolor({ connected }) {
                                     </p>}
                             </figure>
                         </div>
-                        <button type="button" disabled={busy || !comparison?.image} onClick={openPreview}>打开大图预览</button>
-                        {current.region && <button type="button" disabled={busy} onClick={() => updateReference(current.id, { region: null, stats: null, message: "", failed: false })}>恢复自动取色</button>}
+                        <div className="wfa-retouch-actions">
+                            <button type="button" disabled={busy || !comparison?.image} onClick={openPreview}>打开大图预览</button>
+                            {needsReview(current) && <button type="button" disabled={busy} onClick={() =>
+                                updateReference(current.id, { confirmed: true, message: "已确认自动取色" })}>确认此 SKU 的自动取色</button>}
+                            {current.region && <button type="button" disabled={busy} onClick={() => updateReference(current.id, {
+                                region: null, stats: null, sampleMask: null, confirmed: false, message: "", failed: false,
+                            })}>恢复自动取色</button>}
+                        </div>
                     </>}
                     <div className="wfa-retouch-actions">
                         <button type="button" disabled={busy || !source || !references.some(ref => ref.enabled && !ref.stats)} onClick={analyze}>分析参考图</button>
-                        <button className="wfa-retouch-primary" type="button" disabled={busy || !source || !ready.length ||
-                            references.some(ref => ref.enabled && (!ref.stats || !ref.name.trim()))} onClick={apply}>
+                        <button className="wfa-retouch-primary" type="button" disabled={!canWrite} onClick={() =>
+                            conflicts.length ? setChoosingCollision(true) : apply("add")}>
                             写入 Photoshop（{ready.length}）
                         </button>
                     </div>
+                    {enabled.some(needsReview) && <p className="wfa-retouch-hint">请检查并确认待确认的取色，或取消勾选对应 SKU。</p>}
+                    {duplicateNames && <p className="wfa-retouch-hint">勾选的 SKU 有重名，请先修改名称。</p>}
+                    {choosingCollision && canWrite && conflicts.length > 0 && <fieldset className="wfa-retouch-collisions">
+                        <legend>处理同名 SKU</legend>
+                        <p>{conflicts.map(item => item.name).join("、")}</p>
+                        <div className="wfa-retouch-actions">
+                            <button type="button" disabled={conflicts.some(item => !item.updatable)} onClick={() => apply("update")}>更新同名组并保留旧组备份</button>
+                            <button type="button" onClick={() => apply("add")}>另存为新组</button>
+                            <button type="button" onClick={() => setChoosingCollision(false)}>取消</button>
+                        </div>
+                        {conflicts.some(item => !item.updatable) && <p className="wfa-retouch-hint">同名组无法唯一识别，请另存为新组。</p>}
+                    </fieldset>}
                 </>}
             </section>
             {notice && <p role="status" className="wfa-retouch-notice" data-error={notice.error || undefined}>{notice.text}</p>}

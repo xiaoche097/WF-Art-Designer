@@ -3,6 +3,30 @@ const { app, action, core, imaging, constants } = require('photoshop');
 const native = require('./recolorNative');
 const qualityCheck = require('./qualityCheckCore');
 
+const skuAdjustments = new Set([
+  '主色匹配—RGB曲线', '参考颜色—可选颜色（绝对）', '参考明暗色阶—渐变映射', '参考RGB—通道混合器',
+]);
+const skuKey = name => name.trim().normalize('NFC').toLowerCase();
+
+function skuGroups(target) {
+  return Array.from(target.layers || []).filter(layer => layer.kind === constants.LayerKind.GROUP).map(layer => {
+    const names = new Set(Array.from(layer.layers || [], child => child.name));
+    return { layer, key: skuKey(layer.name), managed: names.has('柔和明暗—曲线') && [...names].some(name => skuAdjustments.has(name)) };
+  });
+}
+
+const summarizeSkus = groups => groups.map(({ layer, managed }) => ({ name: layer.name, managed }));
+
+function uniqueSkuName(name, reserved) {
+  let next = name;
+  for (let index = 2; reserved.has(skuKey(next)); index++) {
+    const suffix = `（${index}）`;
+    next = name.slice(0, 160 - suffix.length) + suffix;
+  }
+  reserved.add(skuKey(next));
+  return next;
+}
+
 function documentById(id) {
   const doc = id ? Array.from(app.documents).find(d => d.id === id) : app.activeDocument;
   if (!doc) throw Error('源文档已关闭，请重新读取PS文档');
@@ -62,19 +86,22 @@ async function inspect() {
 
 async function read(params) {
   validateTarget(params);
-  return core.executeAsModal(() => readInsideModal(params), { commandName: 'WF美工助手：读取文档与组蒙版' });
+  return core.executeAsModal(context => readInsideModal(params, context.hostControl), { commandName: 'WF美工助手：读取文档与组蒙版' });
 }
 
 async function readPreview(params) {
   validateTarget(params);
-  return core.executeAsModal(() => {
-    const doc = documentById(params.docId);
-    if (app.activeDocument?.id !== doc.id || !Number.isInteger(params.revision) ||
-        params.revision !== doc.activeHistoryState?.id) {
-      throw Error('Photoshop 文档已切换或修改，请重新读取原图后打开大图预览');
-    }
-    return readInsideModal(params, 1440);
+  return core.executeAsModal(context => {
+    requireCurrentSource(params, documentById(params.docId));
+    return readInsideModal(params, context.hostControl, 1440);
   }, { commandName: 'WF美工助手：读取调色大图' });
+}
+
+function requireCurrentSource(params, doc) {
+  if (app.activeDocument?.id !== doc.id || !Number.isInteger(params.revision) ||
+      params.revision !== doc.activeHistoryState?.id) {
+    throw Error('Photoshop 文档已切换或修改，请重新读取原图并分析参考图');
+  }
 }
 
 function validateTarget(params) {
@@ -118,9 +145,28 @@ function readComposite(doc, bounds) {
   return imaging.getPixels({ documentID: doc.id, sourceBounds: bounds, componentSize: 8, colorSpace: 'RGB', colorProfile: 'sRGB IEC61966-2.1', applyAlpha: false });
 }
 
-async function readInsideModal(params, maxEdge = 640) {
+async function readInsideModal(params, hostControl, maxEdge = 640) {
   const doc = documentById(params.docId);
   const layer = await targetGroup(doc, params.layerId);
+  const groups = skuGroups(layer);
+  const existingSkus = summarizeSkus(groups);
+  const visibleResults = groups.filter(group => group.managed && group.layer.visible);
+  let sample;
+  if (visibleResults.length) {
+    // Exclude the previous SKU looks while sampling. Roll back the temporary
+    // visibility changes so reading never adds a document edit.
+    const history = await hostControl.suspendHistory({ documentID: doc.id, name: 'WF美工助手：读取调色原图' });
+    try {
+      for (const group of visibleResults) group.layer.visible = false;
+      sample = await sampleBase(doc, layer, maxEdge);
+    } finally {
+      await hostControl.resumeHistory(history, false);
+    }
+  } else sample = await sampleBase(doc, layer, maxEdge);
+  return { ...sample, revision: doc.activeHistoryState?.id, existingSkus };
+}
+
+async function sampleBase(doc, layer, maxEdge) {
   if (typeof imaging.getLayerMask !== 'function') throw Error('此 Photoshop 版本不支持读取图层蒙版');
   const full = documentBounds(doc);
   let pixels, mask;
@@ -139,7 +185,6 @@ async function readInsideModal(params, maxEdge = 640) {
     if (!weights.data.some(Boolean)) throw Error('目标蒙版没有足够的可用像素，请检查蒙版范围');
     return {
       docId: doc.id, layerId: layer.id, width: rgba.width, height: rgba.height, rgbaB64: toBase64(rgba.data),
-      revision: doc.activeHistoryState?.id,
       selection: bounds,
       bounds: { x: mb.left, y: mb.top, width: mb.right - mb.left, height: mb.bottom - mb.top },
       maskWidth: weights.width, maskHeight: weights.height, weightB64: toBase64(weights.data),
@@ -155,34 +200,54 @@ async function place(params) {
   validateTarget(params);
   const doc = documentById(params.docId);
   const items = params.items || [];
+  const collision = params.collision ?? 'add';
+  if (!['add', 'update'].includes(collision)) throw Error('同名 SKU 的处理方式无效');
   if (!Array.isArray(items) || !items.length || items.length > 40) throw Error('SKU数量必须在1到40之间');
+  const names = new Set();
   for (const item of items) {
     if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 160) throw Error('SKU名称无效');
+    if (names.has(skuKey(item.name))) throw Error('当前批次有重复的 SKU 名称，请先改名');
+    names.add(skuKey(item.name));
     native.validate(item.recipe);
   }
   const results = [];
   let targetName = '';
+  let nextSource;
   await core.executeAsModal(async executionContext => {
+    requireCurrentSource(params, doc);
     const target = await targetGroup(doc, params.layerId);
     targetName = target.name;
     const targetInfo = await descriptor(target.id, doc.id);
     const blend = targetInfo.mode && targetInfo.mode._value;
     if (blend && blend !== 'passThrough') throw Error('目标蒙版组必须为「穿透」混合模式，才能调整组下方的原始图层；请在PS修改后重试');
-    if (app.activeDocument?.id !== doc.id) throw Error('请切回读取时的 Photoshop 文档再写入');
     documentBounds(doc);
+    const existing = skuGroups(target);
+    const reserved = new Set([...existing.map(group => group.key), ...names]);
+    const lookup = new Map();
+    for (const group of existing) lookup.set(group.key, [...(lookup.get(group.key) ?? []), group]);
+    const plans = items.map(item => {
+      const name = item.name.trim();
+      const matches = lookup.get(skuKey(name)) ?? [];
+      if (!matches.length) return { ...item, name };
+      if (collision === 'add') return { ...item, name: uniqueSkuName(name, reserved) };
+      if (matches.length !== 1 || !matches[0].managed) throw Error(`「${name}」无法安全更新，请选择另存为新组`);
+      return { ...item, name, previous: matches[0].layer,
+        backupName: uniqueSkuName(name.slice(0, 156) + '（备份）', reserved) };
+    });
     const history = await executionContext.hostControl.suspendHistory({ documentID: doc.id, name: 'WF美工助手：批量创建原生调色组' });
-    let success = false, savedSelection = null;
+    let success = false, savedSelection = null, existingSkus;
     try {
       if (doc.selection.bounds) {
         savedSelection = await imaging.getSelection({ documentID: doc.id });
         if (!savedSelection?.imageData) throw Error('无法保留当前选区，请取消选区后重试');
         await doc.selection.deselect();
       }
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
+      const createdGroups = [];
+      for (const item of plans) {
         const group = await doc.createLayerGroup({ name: item.name });
         group.visible = false;
         await group.move(target, constants.ElementPlacement.PLACEINSIDE);
+        if (item.previous) await group.move(item.previous, constants.ElementPlacement.PLACEBEFORE);
         await play({ _obj: 'set', _target: [{ _ref: 'layer', _id: group.id }], to: { _obj: 'layer', mode: { _enum: 'blendMode', _value: 'passThrough' } } });
         const layerIds = [];
         for (const layer of item.recipe.layers) {
@@ -190,13 +255,16 @@ async function place(params) {
           const created = doc.activeLayers[0];
           if (!created || created.id === group.id || created.kind === constants.LayerKind.GROUP) throw Error('PS没有返回新创建的调整层');
           await created.move(group, constants.ElementPlacement.PLACEINSIDE);
-          if (layer.fillOpacity !== 1) await play({ _obj: 'set', _target: [{ _ref: 'layer', _id: created.id }], to: { _obj: 'layer', fillOpacity: { _unit: 'percentUnit', _value: layer.fillOpacity * 100 } } });
+          if (layer.kind === 'solid' || layer.fillOpacity !== 1) await play({ _obj: 'set', _target: [{ _ref: 'layer', _id: created.id }], to: { _obj: 'layer', fillOpacity: { _unit: 'percentUnit', _value: layer.fillOpacity * 100 } } });
           layerIds.push(created.id);
         }
-        results.push({ id: group.id, name: item.name, layerIds });
+        createdGroups.push(group);
+        results.push({ id: group.id, name: item.name, layerIds, updated: Boolean(item.previous) });
       }
-      const first = findGroup(doc.layers, results[0].id);
-      if (first) first.visible = true;
+      for (const group of existing) if (group.managed && group.layer.visible) group.layer.visible = false;
+      for (const plan of plans) if (plan.previous) plan.previous.name = plan.backupName;
+      createdGroups[0].visible = true;
+      existingSkus = summarizeSkus(skuGroups(target));
       success = true;
     } finally {
       try { if (savedSelection?.imageData && success) await imaging.putSelection({ documentID: doc.id, imageData: savedSelection.imageData, targetBounds: { left: savedSelection.sourceBounds?.left ?? 0, top: savedSelection.sourceBounds?.top ?? 0 }, replace: true }); }
@@ -206,8 +274,10 @@ async function place(params) {
         await executionContext.hostControl.resumeHistory(history, success);
       }
     }
+    nextSource = { revision: doc.activeHistoryState?.id, existingSkus };
   }, { commandName: 'WF美工助手：创建可编辑调色工程' });
-  return { ok: true, count: results.length, layerId: params.layerId, layerName: targetName, groups: results, native: true };
+  return { ok: true, count: results.length, updated: results.filter(group => group.updated).length,
+    layerId: params.layerId, layerName: targetName, groups: results, native: true, source: nextSource };
 }
 async function check() {
   return core.executeAsModal(async () => {

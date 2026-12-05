@@ -6,6 +6,14 @@ function number(value, min, max, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw Error('原生配方参数无效：' + label);
   return value;
 }
+function validatePreviewSettings(settings) {
+  if (!settings || !MODES.includes(settings.matchMode)) throw Error('调色预览方式无效');
+  const colorStrength = number(settings.colorStrength, 0, 1, '颜色强度');
+  const supportsFill = settings.matchMode === 'mode1' || settings.matchMode === 'mode2';
+  const solidFill = supportsFill && settings.solidFill !== undefined
+    ? number(settings.solidFill, 0, 1, '纯色填充') : undefined;
+  return { matchMode: settings.matchMode, colorStrength, solidFill };
+}
 function validate(recipe) {
   if (!recipe || recipe.version !== 1 || !MODES.includes(recipe.mode) || !Array.isArray(recipe.layers) || !recipe.layers.length || recipe.layers.length > 16) throw Error('原生调色配方格式无效');
   for (const layer of recipe.layers) {
@@ -57,4 +65,4 @@ function descriptor(layer) {
   }
   return {_obj:'make',_target:[{_ref:'adjustmentLayer'}],using:{_obj:'adjustmentLayer',name:layer.name,mode:{_enum:'blendMode',_value:layer.blend},opacity:percent(layer.opacity),type}};
 }
-module.exports={validate,descriptor};
+module.exports={validate,descriptor,validatePreviewSettings};
