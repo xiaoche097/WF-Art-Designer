@@ -9,6 +9,8 @@ export function RhImagePreviewField({
     onCapture,
     onClear,
     onHeightChange,
+    dragHandleProps,
+    showPreviewControls = true,
     minPreviewHeight = MAIN_PREVIEW_MIN_HEIGHT,
 }) {
     const containerRef = useRef(null);
@@ -64,7 +66,8 @@ export function RhImagePreviewField({
         if (!busy) onCapture?.();
     };
 
-    const previewTitle = canClearUpload ? "点击重新捕获；右键清空预览" : "点击捕获图像";
+    const previewTitle = dragHandleProps ? "拖动换序；点击重新捕获；右键清空预览"
+        : canClearUpload ? "点击重新捕获；右键清空预览" : "点击捕获图像";
     const labelTitle = [label, canClearUpload ? "右键清空预览" : ""].filter(Boolean).join("\n") || undefined;
 
     return (
@@ -78,17 +81,18 @@ export function RhImagePreviewField({
                     }}
                 >
                     <button type="button" className="wfa-capture-hit-area" disabled={busy}
+                        {...dragHandleProps}
                         onClick={handlePreviewClick} onContextMenu={canClearUpload ? clearPreview : undefined} title={previewTitle}
                         aria-label={`${label || "图像"}，${hasPreview ? "重新捕获" : "捕获图像"}`} />
-                    <span
+                    {showPreviewControls && <span
                         className={`xlup-main-slot-label rh-main-node-label ${canClearUpload ? "xlup-float-label-btn" : ""}`}
                         onClick={handlePreviewClick}
                         onContextMenu={clearPreview}
                         title={labelTitle}
                     >
                         {label || "图"}
-                    </span>
-                    {canClearUpload && onClear ? (
+                    </span>}
+                    {showPreviewControls && canClearUpload && onClear ? (
                         <button
                             type="button"
                             className="xlup-capture-clear-btn"

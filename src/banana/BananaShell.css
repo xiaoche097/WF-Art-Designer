@@ -484,6 +484,80 @@ body.wfa-dropdown-focus-active :is(
     margin-bottom: 0;
 }
 
+.banana-image-slot {
+    align-self: start;
+    min-width: 0;
+}
+
+.banana-image-slot-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 24px;
+    margin-bottom: 3px;
+    padding-inline: 2px;
+    color: var(--wf-muted);
+    font-size: 11px;
+}
+
+.banana-image-slot-delete,
+.banana-add-image-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--wf-muted);
+    cursor: pointer;
+}
+
+.banana-image-slot-delete {
+    width: 23px;
+    height: 23px;
+    padding: 3px;
+}
+
+.banana-image-slot-delete svg {
+    width: 14px;
+    height: 14px;
+}
+
+.banana-image-slot-delete:hover:enabled,
+.banana-add-image-slot:hover:enabled {
+    background: var(--wf-surface-raised);
+    color: var(--wf-text);
+}
+
+.banana-add-image-slot {
+    justify-self: start;
+    gap: 5px;
+    min-height: 27px;
+    padding: 2px 8px;
+    border-color: var(--wf-border);
+    font-size: 11px;
+}
+
+.banana-add-image-slot span {
+    font-size: 15px;
+    line-height: 1;
+}
+
+.banana-image-slot-delete:disabled,
+.banana-add-image-slot:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.banana-image-slot .wfa-capture-hit-area[draggable="true"] {
+    cursor: grab;
+}
+
+.banana-image-slot.is-drop-target .xlup-main-preview {
+    outline: 2px solid var(--wf-accent, #a5b6ff);
+    outline-offset: -2px;
+}
+
 .banana-prompt-preset-menu {
     width: 100%;
     max-height: inherit;

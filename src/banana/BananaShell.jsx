@@ -9,6 +9,7 @@ import { captureAll, computeRhPlaceContextBoundsSync } from "../components/Image
 import { useSquareSelectionWarning } from "../components/ImageUpload/SquareSelectionWarning.jsx";
 import { CustomSelect } from "../components/CustomSelect.jsx";
 import { TaskPreviewThumb } from "../components/shared/TaskPreviewLightbox.jsx";
+import { IconTrash } from "../components/results/WfaResultIcons.jsx";
 import { SettingsCard } from "../components/settings/SettingsCard.jsx";
 import { RhImagePreviewField } from "../runninghub/ui/RhImagePreviewField.jsx";
 import { normalizeRhImageLongEdgeMax } from "../runninghub/rhImageLongEdge.js";
@@ -33,7 +34,7 @@ import { readModelImageOptions, resolveModelImageSelection } from "./imageModelO
 import { getLibraryCategory, libraryCatalog, libraryCategories } from "../prompt-library/catalog.js";
 import { imageModelKind } from "./imageModelFilter.js";
 import { CUSTOM, EMPTY_PROFILE, LIBTV_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
-import { LIBTV } from "./libtvApi.js";
+import { LIBTV, LIBTV_REFERENCE_LIMIT } from "./libtvApi.js";
 import { BACKGROUND_LABELS, imageBackgroundOptions, seedreamNeedsAlphaInput } from "./imageBackground.js";
 import { DEFAULT_BANANA_PROMPT_PRESET_FILES } from "./defaultBananaPromptPresetBundle.js";
 import "../components/WorkPanel/WorkPanel.css";
@@ -53,11 +54,10 @@ const BANANA_PARAM_MENU_Z_INDEX = 100020;
 const BANANA_PROMPT_MENU_Z_INDEX = 100030;
 const BANANA_PROMPT_HISTORY_LIMIT = 50;
 const BANANA_MAIN_IMAGE_SLOT = "main";
-const BANANA_REF_IMAGE_SLOTS = Object.freeze([
-    { key: "image2", label: "图二" },
-    { key: "image3", label: "图三" },
-    { key: "image4", label: "图四" },
-]);
+const BANANA_DEFAULT_IMAGE_COUNT = 4;
+const BANANA_IMAGE_SLOTS = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
+    .map((number, index) => ({ key: index === 0 ? BANANA_MAIN_IMAGE_SLOT : `image${index + 1}`, label: `图${number}` }));
+const [BANANA_MAIN_SLOT, ...BANANA_REF_IMAGE_SLOTS] = BANANA_IMAGE_SLOTS;
 
 const IconRefresh = ({ className = "" }) => (
     <svg className={className} width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -180,8 +180,102 @@ function hasBananaUpload(uploadRecord) {
 }
 
 function bananaSlotLabel(slotKey) {
-    if (slotKey === BANANA_MAIN_IMAGE_SLOT) return "图一";
-    return BANANA_REF_IMAGE_SLOTS.find((slot) => slot.key === slotKey)?.label || "图像";
+    return BANANA_IMAGE_SLOTS.find((slot) => slot.key === slotKey)?.label || "图像";
+}
+
+function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting, onCapture, onRemove, onSwap }) {
+    const dragSource = useRef(null);
+    const [dropTarget, setDropTarget] = useState(null);
+    const [slotCount, setSlotCount] = useState(() => {
+        const lastOccupied = BANANA_REF_IMAGE_SLOTS.findLastIndex(({ key }) => hasBananaUpload(multiUploads?.[key]));
+        return Math.max(BANANA_DEFAULT_IMAGE_COUNT, lastOccupied + 2);
+    });
+    const locked = !!(capturing || submitting);
+
+    const finishDrag = () => {
+        dragSource.current = null;
+        setDropTarget(null);
+    };
+
+    const renderSlot = ({ key, label }, pending, removableSlot = false) => {
+        const occupied = hasBananaUpload(pending);
+        const canDrag = !locked && occupied;
+        const canDrop = () => canDrag && dragSource.current && dragSource.current !== key;
+        const removeSlot = () => {
+            if (locked) return;
+            onRemove(key);
+            if (removableSlot) setSlotCount((count) => Math.max(BANANA_DEFAULT_IMAGE_COUNT, count - 1));
+        };
+        return (
+            <div
+                key={key}
+                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}`}
+                onDragEnd={finishDrag}
+                onDragOver={(event) => {
+                    if (!canDrop()) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropTarget(key);
+                }}
+                onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) {
+                        setDropTarget((target) => target === key ? null : target);
+                    }
+                }}
+                onDrop={(event) => {
+                    if (!canDrop()) return;
+                    event.preventDefault();
+                    onSwap(dragSource.current, key);
+                    finishDrag();
+                }}
+            >
+                <div className="banana-image-slot-toolbar">
+                    <span>{label}</span>
+                    {(occupied || removableSlot) && (
+                        <button type="button" className="banana-image-slot-delete" disabled={locked}
+                            onClick={removeSlot} aria-label={`删除${label}`} title={`删除${label}`}>
+                            <IconTrash />
+                        </button>
+                    )}
+                </div>
+                <RhImagePreviewField
+                    label={label}
+                    pending={pending}
+                    busy={capturing === key}
+                    showPreviewControls={false}
+                    onCapture={() => { if (!locked) onCapture(key); }}
+                    onClear={removeSlot}
+                    dragHandleProps={canDrag ? {
+                        draggable: true,
+                        onDragStart: (event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", label);
+                            // The hit area is transparent. Use the entire preview for the drag image.
+                            event.dataTransfer.setDragImage(event.currentTarget.parentElement, 24, 16);
+                            dragSource.current = key;
+                        },
+                    } : undefined}
+                />
+            </div>
+        );
+    };
+
+    return (
+        <div className="banana-multi-capture">
+            {renderSlot(BANANA_MAIN_SLOT, pendingUpload)}
+            <div className="banana-multi-ref-row">
+                {BANANA_REF_IMAGE_SLOTS.slice(0, slotCount - 1).map((slot, index) =>
+                    renderSlot(slot, multiUploads?.[slot.key], index + 1 >= BANANA_DEFAULT_IMAGE_COUNT)
+                )}
+            </div>
+            {slotCount < BANANA_IMAGE_SLOTS.length && (
+                <button type="button" className="banana-add-image-slot" disabled={locked}
+                    onClick={() => setSlotCount((count) => Math.min(count + 1, BANANA_IMAGE_SLOTS.length))}>
+                    <span aria-hidden="true">+</span> 添加参考图
+                </button>
+            )}
+        </div>
+    );
 }
 
 function bananaImageEntries(mainUpload, refUploads, multiImageMode) {
@@ -198,7 +292,7 @@ function bananaPromptWithImageLabels(prompt, entries, multiImageMode) {
     const text = String(prompt || "");
     if (!multiImageMode || !entries?.length) return text;
     const labels = entries.map((entry, index) => `第${index + 1}张图片是${bananaSlotLabel(entry.key)}`).join("；");
-    return `${text.trim()}\n\n图片顺序说明：${labels}。用户提到图一、图二、图三、图四时，按上述对应关系理解。`.trim();
+    return `${text.trim()}\n\n图片顺序说明：${labels}。用户提到上述图片编号时，按此顺序理解。`.trim();
 }
 
 function formatRunStatus(run) {
@@ -778,27 +872,11 @@ function BananaHome({ state, actions, libraryUse }) {
             </WorkspaceSectionHeader>
             <div className={`card-content ${captureOpen ? "" : "collapsed"}`}>
                 {state.multiImageMode ? (
-                    <div className="banana-multi-capture">
-                        <RhImagePreviewField
-                            label="图一"
-                            pending={state.pendingUpload}
-                            busy={state.capturing === BANANA_MAIN_IMAGE_SLOT}
-                            onCapture={() => actions.capture(BANANA_MAIN_IMAGE_SLOT)}
-                            onClear={() => actions.clearCapture(BANANA_MAIN_IMAGE_SLOT)}
-                        />
-                        <div className="banana-multi-ref-row">
-                            {BANANA_REF_IMAGE_SLOTS.map((slot) => (
-                                <RhImagePreviewField
-                                    key={slot.key}
-                                    label={slot.label}
-                                    pending={state.multiUploads?.[slot.key]}
-                                    busy={state.capturing === slot.key}
-                                    onCapture={() => actions.capture(slot.key)}
-                                    onClear={() => actions.clearCapture(slot.key)}
-                                />
-                            ))}
-                        </div>
-                    </div>
+                    <BananaMultiCapture
+                        pendingUpload={state.pendingUpload} multiUploads={state.multiUploads}
+                        capturing={state.capturing} submitting={state.submitting}
+                        onCapture={actions.capture} onRemove={actions.removeCapture} onSwap={actions.swapCaptures}
+                    />
                 ) : (
                     <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing} onCapture={actions.capture} onClear={actions.clearCapture} />
                 )}
@@ -1051,6 +1129,30 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         });
     }, [multiUploads, pendingUpload, setMultiUploads, setPendingUpload]);
 
+    const swapCaptures = useCallback((from, to) => {
+        if (capturing || submitBusyRef.current || from === to) return;
+        const slots = { ...multiUploads, [BANANA_MAIN_IMAGE_SLOT]: pendingUpload };
+        if (!hasBananaUpload(slots[from]) || !hasBananaUpload(slots[to])) return;
+        [slots[from], slots[to]] = [slots[to], slots[from]];
+        const { [BANANA_MAIN_IMAGE_SLOT]: main, ...refs } = slots;
+        if (main !== pendingUpload) setPendingUpload(main);
+        setMultiUploads(refs);
+    }, [capturing, multiUploads, pendingUpload, setMultiUploads, setPendingUpload]);
+
+    const removeCapture = useCallback((slotKey) => {
+        if (capturing || submitBusyRef.current) return;
+        const slotIndex = BANANA_IMAGE_SLOTS.findIndex(({ key }) => key === slotKey);
+        if (slotIndex < 0) return;
+        const records = [pendingUpload, ...BANANA_REF_IMAGE_SLOTS.map(({ key }) => multiUploads?.[key])];
+        const [removed] = records.splice(slotIndex, 1);
+        releaseUploadRecord(removed);
+        const [main, ...refs] = records;
+        if (main !== pendingUpload) setPendingUpload(main ?? null);
+        setMultiUploads(Object.fromEntries(BANANA_REF_IMAGE_SLOTS.flatMap(({ key }, index) =>
+            refs[index] ? [[key, refs[index]]] : []
+        )));
+    }, [capturing, multiUploads, pendingUpload, setMultiUploads, setPendingUpload]);
+
     const savePromptPreset = useCallback(async (name) => {
         const presetName = String(name || "").trim();
         const presetPrompt = String(prompt || "").trim();
@@ -1083,13 +1185,13 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     }, [normalizedPromptPresets, pushStatus, setPinnedPresets]);
 
     const capture = useCallback(async (slotKey = BANANA_MAIN_IMAGE_SLOT) => {
-        if (capturing) return;
+        if (capturing || submitBusyRef.current) return;
         const key = slotKey || BANANA_MAIN_IMAGE_SLOT;
         const previous = key === BANANA_MAIN_IMAGE_SLOT ? pendingUpload : multiUploads?.[key];
-        const okay = await confirmCaptureSelection({ mode: "canvas", clearCapture: () => clearCapture(key), requireSelection: true });
-        if (!okay) return;
         setCapturing(key);
         try {
+            const okay = await confirmCaptureSelection({ mode: "canvas", clearCapture: () => clearCapture(key), requireSelection: true });
+            if (!okay) return;
             const item = uploadFromCapture(await captureBananaImage(sharedSettings.uploadLongEdgeMax, captureFormat), previous);
             if (!item) throw new Error("图像捕获失败");
             releaseUploadRecord(previous);
@@ -1117,7 +1219,12 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         let runConfig;
         try { runConfig = resolveBananaRunConfig(config); }
         catch (error) { return pushStatus(error.message, 3500); }
-        if (submitBusyRef.current) return;
+        if (capturing || submitBusyRef.current) return;
+        if (runConfig.protocol === LIBTV && 1 + bananaImageEntries(null, multiUploads, multiImageMode).length > LIBTV_REFERENCE_LIMIT) {
+            const message = `libtv 一次最多接收 ${LIBTV_REFERENCE_LIMIT} 张参考图`;
+            setStatusText(message);
+            return pushStatus(message, 5000);
+        }
         const submitLock = Symbol("bananaSubmit");
         const releaseSubmitLock = () => {
             if (submitBusyRef.current !== submitLock) return;
@@ -1273,7 +1380,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             runControllers.current.delete(runId);
             releaseSubmitLock();
         }
-    }, [background, captureFormat, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, imageRequest, modelId, modelImageOptions.backgrounds, multiImageMode, multiUploads, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, updateRun]);
+    }, [background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, imageRequest, modelId, modelImageOptions.backgrounds, multiImageMode, multiUploads, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, updateRun]);
 
     const dismiss = useCallback((id) => {
         runControllers.current.get(id)?.abort();
@@ -1297,7 +1404,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     try { endpointLabel = new URL(profile.baseUrl).host; } catch {}
     const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         background, backgroundOptions, transparentInputNeedsAlpha, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
-    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, run, dismiss: dismissQueue, retryPlace: retryQueue };
+    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />

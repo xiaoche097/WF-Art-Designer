@@ -34,10 +34,9 @@ export function stripeTexturePng(bands) {
 export function stripeInstruction(name, analysis, target) {
     const bands = target.map(band => `${band.color} / ${stripePixels(band.width)} px`).join(" → ");
     return [
-        `编辑区域：${name}。以所附原图和标准纹理 PNG 为参考。只处理该衣片内原本存在的条纹。`,
-        `取样方向（图像水平为 0°）：${stripePixels(analysis.angle)}°；原周期 ${stripePixels(analysis.period)} px。`,
-        `平整参考面的目标周期 ${stripePixels(stripePeriod(target))} px。一个周期的颜色和宽度顺序：${bands}。`,
-        "标准纹理参考按垂直于条纹的方向读取。服装内沿该衣片原有的方向、弯曲和褶皱映射纹理，保持车缝、翻折和遮挡关系。各衣片独立，缝线上不强行对齐。",
-        "保留原图尺寸、版型、光影、面料质感和印花以外细节。不要拉伸原图、模糊边缘、重画皮肤或背景。编辑区域以外保持原样。",
+        `编辑区域：${name}。以原照片为底稿，只调整指定衣片内已有条纹的宽度和疏密。纹理 PNG 用作色带顺序和相对宽度标尺。`,
+        `在原图平整处垂直于条纹测量。原周期 ${stripePixels(analysis.period)} px，目标周期 ${stripePixels(stripePeriod(target))} px。每周期的颜色和宽度顺序为 ${bands}。`,
+        `取样处条纹方向为 ${stripePixels(analysis.angle)}°（图像水平为 0°）。在固定衣片边界内按目标周期连续重复，沿原图各处的纹理方向、透视和褶皱延伸，在车缝、折边和遮挡处截断。`,
+        "保留原图尺寸、衣片轮廓、车缝、布纹、褶皱、反光和阴影。其他衣片、人物及背景保持原样。只输出完成后的原照片画面。",
     ].join("\n");
 }

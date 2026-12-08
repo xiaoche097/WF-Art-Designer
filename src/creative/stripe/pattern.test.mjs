@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { blendPattern, measurePattern, patternSampler, renderPattern, verifyPattern } from "./patternGeometry.js";
-import { patternPrompt, resolvePatternSpec } from "./patternSpec.js";
+import { describePattern, patternPrompt, resolvePatternSpec } from "./patternSpec.js";
 import { referenceModelId } from "./patternPhotoshop.js";
 
 const roi = { x: .08, y: .08, width: .84, height: .84 };
@@ -36,6 +36,20 @@ test("maps exact prompt units and refuses conflicting or unbound targets", () =>
     assert.ok(referenceModelId("zhiying/gpt-image-2"));
     assert.ok(referenceModelId("zhiying/gemini-nano-banana-2.1"));
     assert.equal(referenceModelId("not-gpt-image-test"), false);
+});
+
+test("describes stripe resizing as a masked photo edit with measured source and target widths", () => {
+    const instruction = "只处理：左袖，条纹缩小到原来的 70%，保持条纹方向和光影";
+    const spec = resolvePatternSpec({ instruction, type: "stripe", source: "original", piece: "",
+        measured: stripe, pixelsPerReferencePixel: 1 });
+    assert.equal(spec.piece, "左袖");
+    assert.equal(spec.period, 28);
+    const prompt = patternPrompt(instruction, spec, "original", 2048, 1536);
+    assert.match(prompt, /以图一原照为底稿.*左袖/);
+    assert.match(prompt, /源周期 40\.00 px.*原宽度的 70\.00%.*周期 28\.00 px/);
+    assert.match(prompt, /#263a53 11\.20 px → #dfcfbd 16\.80 px/);
+    assert.match(prompt, /固定的衣片边界[\s\S]*在缝线、折边和遮挡处按原结构截断/);
+    assert.equal(describePattern(spec, .5), "周期 14.00 px，每周期 #263a53 5.60 px → #dfcfbd 8.40 px");
 });
 
 test("measures dots, detects a wrong AI size, and corrects dots and stripes within the mask", () => {

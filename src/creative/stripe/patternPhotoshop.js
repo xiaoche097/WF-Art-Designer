@@ -2,6 +2,7 @@ import { runBananaImage } from "../../banana/bananaApi.js";
 import { hostFetch } from "../../bridge/hostNetwork.js";
 import { invoke } from "../../bridge/uxpBridge.js";
 import { patternSampler } from "./patternGeometry.js";
+import { describePattern } from "./patternSpec.js";
 
 export const decodePixels = value => Uint8ClampedArray.from(atob(value), char => char.charCodeAt(0));
 
@@ -79,7 +80,14 @@ export async function requestPatternCandidate(request, prompt, spec, target, ref
     context.fillRect(0, 0, edge, edge);
     context.drawImage(source, x, y, w, h);
     inputs.push(modelImage(canvas, "selection-mask.png"), modelImage(textureGuide(spec), "texture-scale.png"));
-    const layout = `另附黑白选区图（白色允许编辑）和纹理标尺图。整张输入已置于 1024 × 1024 的灰色画布，内容矩形左上 (${x},${y})，宽高 ${w} × ${h}。保持方形画布、灰边、内容位置和缩放，返回完整方图。`;
+    const maskNumber = reference ? "三" : "二";
+    const guideNumber = reference ? "四" : "三";
+    const layout = [
+        `图${maskNumber}是与图一对齐的编辑选区，白色区域允许编辑，黑色区域保留图一，灰度为过渡边缘。`,
+        `图${guideNumber}是目标纹理标尺，用来参考纹理尺寸及颜色。衣片上的纹理方向和褶皱走向沿用图一各处的结构。`,
+        `图一输入为 ${edge} × ${edge} 方图，原照区域左上角为 (${x},${y})，宽高 ${w} × ${h}。保持内容位置、灰边和缩放，返回完整方图。`,
+        spec.type === "stripe" && scale < 1 ? `换算到图一的输入方图坐标，平整处目标${describePattern(spec, scale)}。输出沿用相对画布的纹理尺寸。` : "",
+    ].filter(Boolean).join("\n");
     const task = { ...request.task, prompt: `${prompt}\n${layout}`, signal, aspectRatio: "1:1",
         size: /^\d+x\d+$/i.test(request.task.size) ? "1024x1024" : request.task.size };
     const [result] = await runBananaImage(request.config, task, inputs);

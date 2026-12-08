@@ -3,6 +3,7 @@ import { waitBanana } from "./bananaRetry.js";
 import { imageBackgroundOptions } from "./imageBackground.js";
 
 export const LIBTV = "libtv";
+export const LIBTV_REFERENCE_LIMIT = 6;
 export const LIBTV_BASE_URL = "http://172.21.16.140:3230";
 
 const FIXED_1K = new Set([
@@ -118,7 +119,7 @@ function resolutionFor(requested, options) {
 
 export async function runLibTvImage(config, task, images) {
     const { signal, model, background } = task;
-    if (images.length > 6) throw Error("libtv 一次最多接收 6 张参考图");
+    if (images.length > LIBTV_REFERENCE_LIMIT) throw Error(`libtv 一次最多接收 ${LIBTV_REFERENCE_LIMIT} 张参考图`);
     const options = task.libtvOptions ?? (await fetchLibTvModels(config, signal)).byModel[model];
     if (!options?.resolutionValues) throw Error("libtv 模型未在当前目录中找到，请重新拉取模型");
     const enforceBackground = background && background !== "auto";
