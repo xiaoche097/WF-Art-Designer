@@ -1,5 +1,5 @@
 import { env, InferenceSession, Tensor } from "onnxruntime-web/wasm";
-import { buildClothingScope } from "./clothScope.js";
+import { buildClothingScope, buildUpperGarmentSample } from "./clothScope.js";
 
 const GARMENT_EDGE = 512;
 const PROTECTION_EDGE = 256;
@@ -103,7 +103,7 @@ function protectionTensor(source) {
     return new Tensor("float32", data, [1, PROTECTION_EDGE, PROTECTION_EDGE, 3]);
 }
 
-export async function findClothes(frame, limit, hasManualLimit) {
+async function inferClothing(frame) {
     sessionPromise ??= loadSessions().catch(error => {
         sessionPromise = null;
         throw error;
@@ -116,5 +116,15 @@ export async function findClothes(frame, limit, hasManualLimit) {
         protectedLogits.dims.join(",") !== `1,${PROTECTION_EDGE},${PROTECTION_EDGE},6`) {
         throw Error("衣物模型输出尺寸不符合预期");
     }
-    return buildClothingScope(frame, limit, logits.data, protectedLogits.data, hasManualLimit);
+    return { atr: logits.data, selfie: protectedLogits.data };
+}
+
+export async function findClothes(frame, limit, hasManualLimit) {
+    const { atr, selfie } = await inferClothing(frame);
+    return buildClothingScope(frame, limit, atr, selfie, hasManualLimit);
+}
+
+export async function findUpperGarmentSample(frame) {
+    const { atr, selfie } = await inferClothing(frame);
+    return buildUpperGarmentSample(frame, atr, selfie);
 }

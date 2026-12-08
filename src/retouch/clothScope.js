@@ -326,4 +326,70 @@ function buildClothingScope({ pixels, width, height }, limit, atr, selfie, hasMa
     return inset.some(Boolean) ? { mask: inset, regions } : null;
 }
 
-module.exports = { buildClothingScope };
+function keepConfirmedUpperComponent(mask, width) {
+    const queue = new Int32Array(mask.length);
+    let largest = new Int32Array(0);
+    let mostConfirmed = 0;
+    for (let start = 0; start < mask.length; start++) {
+        if (!mask[start]) continue;
+        let end = 1;
+        let confirmed = Number(mask[start] === 255);
+        queue[0] = start;
+        mask[start] = 0;
+        for (let i = 0; i < end; i++) {
+            const p = queue[i], x = p % width;
+            for (const next of [x ? p - 1 : -1, x + 1 < width ? p + 1 : -1, p - width, p + width]) {
+                if (!mask[next]) continue;
+                confirmed += Number(mask[next] === 255);
+                mask[next] = 0;
+                queue[end++] = next;
+            }
+        }
+        if (confirmed > mostConfirmed) {
+            mostConfirmed = confirmed;
+            largest = queue.slice(0, end);
+        }
+    }
+    if (mostConfirmed >= 32) for (const p of largest) mask[p] = 255;
+    return mask;
+}
+
+function buildUpperGarmentSample({ pixels, width, height }, atr, selfie) {
+    const upper = 4, skirt = 5, pants = 6, dress = 7;
+    const mask = new Uint8Array(width * height);
+    const lowerRows = new Uint32Array(height);
+    const person = portraitEvidence(selfie, width, height);
+    sampleScores(atr, Math.sqrt(atr.length / 18), width, height, 18, true, (scores, p) => {
+        if (pixels[p * 4 + 3] < 240 || person.skin[p] || person.body[p] < -1.5 ||
+            (person.portrait && person.clothes[p] < .35)) return;
+        let best = 0, runnerUp = -Infinity;
+        for (let label = 1; label < scores.length; label++) {
+            if (scores[label] > scores[best]) {
+                runnerUp = scores[best];
+                best = label;
+            } else runnerUp = Math.max(runnerUp, scores[label]);
+        }
+        const confident = scores[best] - runnerUp >= 1.5;
+        if (confident && best === upper) mask[p] = 255;
+        if (!person.portrait) return;
+        if (confident && (best === skirt || best === pants)) lowerRows[Math.floor(p / width)]++;
+        if (mask[p] === 0 && (best === upper || best === dress) && person.clothes[p] > 1.5 &&
+            scores[upper] > Math.max(scores[skirt], scores[pants]) + .5) {
+            mask[p] = 1;
+        }
+    });
+    const firstUpper = mask.indexOf(255);
+    if (firstUpper < 0) return mask.fill(0);
+    const lowerRowWidth = Math.max(4, Math.ceil(width * .04));
+    const waist = lowerRows.findIndex((count, y) => y > Math.floor(firstUpper / width) &&
+        count >= lowerRowWidth && lowerRows[y + 1] >= lowerRowWidth && lowerRows[y + 2] >= lowerRowWidth);
+    // On a tucked or long T-shirt the parser may call part of the torso a dress.
+    // Use that region only above a confirmed separate lower garment and connected to a confirmed upper garment.
+    const end = waist < 0 ? 0 : width * (waist + 1);
+    for (let p = end; p < mask.length; p++) if (mask[p] === 1) mask[p] = 0;
+    keepConfirmedUpperComponent(mask, width);
+    // Take samples inside the garment so antialiasing at skin and clothing boundaries cannot affect the swatch.
+    return insetConfidenceMask(mask, mask, width, height).map(value => value ? 255 : 0);
+}
+
+module.exports = { buildClothingScope, buildUpperGarmentSample };

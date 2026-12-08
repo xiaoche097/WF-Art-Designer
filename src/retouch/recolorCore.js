@@ -567,10 +567,47 @@
     return { ...base, cs, adjustment, mapped, method: 'mode4-channel-mixer-bounded-ridge-fit' };
   }
 
+  function levelsModel(stats, options) {
+    const { src, ref } = stats, source = src.rgb, target = ref.rgb;
+    const sourceMid = lum(...source), targetMid = clamp(lum(...target), 8, 247);
+    const spread = src.p90 - src.p10, padding = Math.max(16, Math.round(spread * .35));
+    const input = [Math.max(0, Math.floor(Math.min(src.p10, ...source) - padding)),
+      Math.min(255, Math.ceil(Math.max(src.p90, ...source) + padding))];
+    const slope = clamp(36 / Math.max(1, spread), 1, 1.35);
+    const output = [Math.max(0, Math.round(targetMid - (sourceMid - input[0]) * slope)),
+      Math.min(255, Math.round(targetMid + (input[1] - sourceMid) * slope))];
+    const levelValue = (channel, gamma) => {
+      const normalized = clamp((channel - input[0]) / (input[1] - input[0]), 0, 1);
+      return output[0] + (output[1] - output[0]) * normalized ** (1 / gamma);
+    };
+    let lower = .1, upper = 9.99;
+    for (let iteration = 0; iteration < 16; iteration++) {
+      const mid = (lower + upper) / 2;
+      if (lum(...source.map(channel => levelValue(channel, mid))) < targetMid) lower = mid;
+      else upper = mid;
+    }
+    const gamma = Math.round((lower + upper) * 50) / 100;
+    const lut = Array.from({ length: 256 }, (_, channel) => levelValue(channel, gamma));
+    const same = source.every((channel, index) => channel === target[index]);
+    const cs = same ? 0 : Math.round(clamp(options.colorStrength ?? 1, 0, 1) * 255) / 255;
+    const blend = (bottom, top) => bottom.map((channel, index) => channel + (top[index] - channel) * cs);
+    const mapped = rgb => {
+      if (!cs) return rgb;
+      const adjusted = setLum(rgb, lum(...rgb.map(channel => lut[channel])));
+      const toned = blend(rgb, adjusted);
+      return blend(toned, setLum(target, lum(...toned)));
+    };
+    return { target, mapped, same, cs, levels: { input, output, gamma }, method: 'levels-preserve-luminance' };
+  }
+
+  const modeModels = new Map([
+    ['mode1', softModel], ['mode2', mode2Model], ['mode3', mode3Model], ['mode4', mode4Model], ['mode5', levelsModel],
+  ]);
+
   // 按模式构建完整管线（手动调节叠加顺序与原版一致：底层对比/阴影/高光 → 模式映射 → 顶层色相/饱和度 → colorize）
   function buildPipelineMode(stats, options = {}) {
-    const mode = options.matchMode === 'mode2' || options.matchMode === 'mode3' || options.matchMode === 'mode4' ? options.matchMode : 'mode1';
-    const base = mode === 'mode2' ? mode2Model(stats, options) : mode === 'mode3' ? mode3Model(stats, options) : mode === 'mode4' ? mode4Model(stats, options) : softModel(stats, options);
+    const mode = modeModels.has(options.matchMode) ? options.matchMode : 'mode1';
+    const base = modeModels.get(mode)(stats, options);
     const fillRGB = base.target.map(v => Math.round(clamp(v))),
       cs = base.same ? 0 : Math.round(clamp(options.colorStrength === undefined ? 1 : options.colorStrength, 0, 1) * 255) / 255,
       solid = mode === 'mode1' ? solidFillSettings(options, mode, cs) : base.solid,
@@ -648,193 +685,19 @@
     }
     return { width: W, height: H, data: out, painted: dirty };
   }
-  // ---- 参考图自动服装分割（衣色 referenceGarmentMask 逐行移植） ----
-  // 颜色种子区域生长，非语义AI。米色/黄色布料不会因"像肤色"被丢弃（原版铁律）。
-  // weight: 源图选区权重图（替代原版 maskWeight）——只作种子先验，不限制轮廓
-  function garmentCropAuto(srcW, srcH, weight, refW, refH) {
-    const scale = Math.min(1, 180 / Math.max(srcW, srcH)), w = Math.max(12, Math.round(srcW * scale)), h = Math.max(12, Math.round(srcH * scale));
-    const inside = new Uint8Array(w * h), heights = new Int32Array(w);
-    let best = { area: 0 };
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const wx = (x + .5) * srcW / w, wy = (y + .5) * srcH / h;
-      let ok = true;
-      for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
-        const sx = Math.round(wx + dx * srcW / w), sy = Math.round(wy + dy * srcH / h);
-        if (sx < 0 || sy < 0 || sx >= srcW || sy >= srcH || weight[sy * srcW + sx] < .90) { ok = false; break; }
-      }
-      inside[y * w + x] = ok ? 1 : 0;
+  function analyzeReferenceMask(p, mask) {
+    const size = p.width * p.height;
+    if (!mask || mask.length !== size) throw Error('上衣取色蒙版尺寸不匹配');
+    let covered = 0;
+    for (let i = 0; i < size; i++) if (mask[i] && p.data[i * 4 + 3] >= 240) covered++;
+    if (covered < Math.max(32, Math.ceil(size * .002))) {
+      throw Error('未识别到足够可靠的上衣布料，请在参考图上手动框选上衣内部取色');
     }
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) heights[x] = inside[y * w + x] ? heights[x] + 1 : 0;
-      const stack = [];
-      for (let x = 0; x <= w; x++) {
-        const val = x === w ? 0 : heights[x];
-        while (stack.length && heights[stack[stack.length - 1]] > val) {
-          const at = stack.pop(), height = heights[at], left = stack.length ? stack[stack.length - 1] + 1 : 0, width = x - left;
-          const area = width * height, score = area * (Math.min(width, height) < 8 ? .15 : 1);
-          if (score > (best.score || 0)) best = { score, area, x: left, y: y - height + 1, width, height };
-        }
-        if (x < w) stack.push(x);
-      }
-    }
-    if (!best.area || best.width < 3 || best.height < 3) throw Error('选区内缺少足够大的布料区域，请检查PS选区/蒙版是否覆盖服装');
-    const nx = (best.x + best.width * .10) / w, ny = (best.y + best.height * .08) / h, nw = best.width * .80 / w, nh = best.height * .84 / h;
-    const crop = {
-      x: Math.max(0, Math.floor(nx * refW)), y: Math.max(0, Math.floor(ny * refH)),
-      width: Math.max(3, Math.round(nw * refW)), height: Math.max(3, Math.round(nh * refH))
-    };
-    crop.width = Math.min(crop.width, refW - crop.x);
-    crop.height = Math.min(crop.height, refH - crop.y);
-    return { crop, sameFraming: Math.abs((refW / refH) / (srcW / srcH) - 1) < .08 };
-  }
-
-  function referenceGarmentMask(srcW, srcH, weight, p, auto) {
-    const w = p.width, h = p.height, n = w * h, mask = new Uint8Array(n);
-    let opaque = 0, transparent = 0;
-    for (let i = 0; i < n; i++) {
-      const a = p.data[i * 4 + 3];
-      if (a > 180) opaque++;
-      if (a < 100) transparent++;
-    }
-    if (transparent > n * .01 && opaque >= 32) {
-      for (let i = 0; i < n; i++) mask[i] = p.data[i * 4 + 3] > 0 ? 255 : 0;
-      return { mask, method: 'reference-alpha', uncertain: false };
-    }
-    const prior = new Uint8Array(n), lab = new Float32Array(n * 3), seeds = [];
-    const c = auto.crop, sy0 = c.y + c.height * .10, sy1 = c.y + c.height * .55, sx0 = c.x + c.width * .15, sx1 = c.x + c.width * .85;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const j = y * w + x, px = Math.round((x + .5) * srcW / w), py = Math.round((y + .5) * srcH / h);
-      let inside = (px >= 0 && py >= 0 && px < srcW && py < srcH) ? weight[py * srcW + px] > .9 : false;
-      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-        const sx = Math.round(px + dx * srcW / w), sy = Math.round(py + dy * srcH / h);
-        if (sx < 0 || sy < 0 || sx >= srcW || sy >= srcH || weight[sy * srcW + sx] < .85) inside = false;
-      }
-      const color = rgbLab(p.data[j * 4], p.data[j * 4 + 1], p.data[j * 4 + 2]);
-      lab.set(color, j * 3);
-      if (!inside || p.data[j * 4 + 3] < 190) continue;
-      prior[j] = 1;
-      if (x >= sx0 && x < sx1 && y >= sy0 && y < sy1 && x % 2 === 0 && y % 2 === 0) seeds.push({ c: color, x, y });
-    }
-    if (seeds.length < 16) throw Error('自动取色种子不足：请确认PS选区覆盖服装主体，或手动框选取色范围');
-    const dist = (a, b) => ((a[0] - b[0]) * .35) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-    const centers = [seeds[Math.floor(seeds.length / 2)].c.slice()];
-    for (let k = 1; k < 4; k++) {
-      let best = -1, value = 0;
-      for (let i = 0; i < seeds.length; i++) {
-        const d = Math.min(...centers.map(cc => dist(cc, seeds[i].c)));
-        if (d > value) { value = d; best = i; }
-      }
-      if (best < 0 || value < 9) break;
-      centers.push(seeds[best].c.slice());
-    }
-    const labels = new Uint8Array(seeds.length), counts = new Uint32Array(centers.length);
-    for (let iteration = 0; iteration < 10; iteration++) {
-      counts.fill(0);
-      const sums = centers.map(() => [0, 0, 0]);
-      for (let i = 0; i < seeds.length; i++) {
-        let at = 0, d = Infinity;
-        for (let k = 0; k < centers.length; k++) {
-          const v = dist(seeds[i].c, centers[k]);
-          if (v < d) { at = k; d = v; }
-        }
-        labels[i] = at;
-        counts[at]++;
-        for (let v = 0; v < 3; v++) sums[at][v] += seeds[i].c[v];
-      }
-      for (let k = 0; k < centers.length; k++) if (counts[k]) centers[k] = sums[k].map(v => v / counts[k]);
-    }
-    let dominant = 0;
-    for (let k = 1; k < counts.length; k++) if (counts[k] > counts[dominant]) dominant = k;
-    const color = centers[dominant], spread = [];
-    for (let i = 0; i < seeds.length; i++) if (labels[i] === dominant) spread.push(Math.hypot(seeds[i].c[1] - color[1], seeds[i].c[2] - color[2]));
-    spread.sort((a, b) => a - b);
-    const tolerance = clamp((spread[Math.floor(spread.length * .9)] || 0) * 2 + 5, 6, 14),
-      ls = seeds.filter((_, i) => labels[i] === dominant).map(s => s.c[0]).sort((a, b) => a - b),
-      low = (ls[0] || 0) - 24, high = (ls[ls.length - 1] || 100) + 24;
-    const hsv = (r, g, b) => {
-      const hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
-      let hue = d === 0 ? 0 : hi === r ? 60 * ((g - b) / d % 6) : hi === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
-      return [(hue + 360) % 360, hi ? d / hi : 0, hi];
-    };
-    const hueDistance = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
-    const anchorHSV = hsv(...labRgb(...color)), colorful = anchorHSV[1] > .28 && Math.hypot(color[1], color[2]) > 18;
-    const hueSpreads = [];
-    for (let i = 0; i < seeds.length; i++) if (labels[i] === dominant) {
-      const j = (seeds[i].y * w + seeds[i].x) * 4;
-      hueSpreads.push(hueDistance(hsv(p.data[j], p.data[j + 1], p.data[j + 2])[0], anchorHSV[0]));
-    }
-    hueSpreads.sort((a, b) => a - b);
-    const hueTolerance = clamp((hueSpreads[Math.floor(hueSpreads.length * .9)] || 0) * 1.8 + 6, 12, 22);
-    const edges = [[], [], []], edgeStep = Math.max(1, Math.floor((w + h) / 300));
-    for (let y = 0; y < h; y += edgeStep) for (const x of [0, w - 1]) for (let k = 0; k < 3; k++) edges[k].push(lab[(y * w + x) * 3 + k]);
-    for (let x = 0; x < w; x += edgeStep) for (const y of [0, h - 1]) for (let k = 0; k < 3; k++) edges[k].push(lab[(y * w + x) * 3 + k]);
-    const background = edges.map(a => { a.sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; });
-    const candidate = new Uint8Array(n);
-    for (let j = 0; j < n; j++) {
-      if (p.data[j * 4 + 3] < 190) continue;
-      const L = lab[j * 3], a = lab[j * 3 + 1], b = lab[j * 3 + 2];
-      let ok;
-      if (colorful) {
-        const v = hsv(p.data[j * 4], p.data[j * 4 + 1], p.data[j * 4 + 2]);
-        ok = v[2] > 4 && v[1] >= Math.max(.2, anchorHSV[1] * .32) && hueDistance(v[0], anchorHSV[0]) <= hueTolerance;
-      } else ok = Math.hypot(a - color[1], b - color[2]) <= tolerance && L >= low && L <= high;
-      if (ok && !colorful && Math.hypot(L - background[0], a - background[1], b - background[2]) < 3.5) ok = false;
-      candidate[j] = ok ? 1 : 0;
-    }
-    const seen = new Uint8Array(n), queue = new Int32Array(n), min = Math.max(8, Math.floor(n * .0002));
-    let panels = 0, kept = 0;
-    for (let i = 0; i < n; i++) if (candidate[i] && !seen[i]) {
-      let head = 0, tail = 1, overlap = 0;
-      queue[0] = i; seen[i] = 1;
-      while (head < tail) {
-        const at = queue[head++], x = at % w;
-        overlap += prior[at];
-        for (const next of [x ? at - 1 : -1, x < w - 1 ? at + 1 : -1, at - w, at + w]) if (next >= 0 && next < n && candidate[next] && !seen[next]) { seen[next] = 1; queue[tail++] = next; }
-      }
-      if (tail >= min && overlap >= Math.min(8, Math.max(1, tail * .005))) {
-        panels++; kept += tail;
-        for (let j = 0; j < tail; j++) mask[queue[j]] = 255;
-      }
-    }
-    seen.fill(0);
-    let repaired = 0;
-    const maxHole = Math.max(8, Math.min(64, Math.floor(n * .00015)));
-    for (let i = 0; i < n; i++) if (!mask[i] && !seen[i]) {
-      let head = 0, tail = 1, touchesEdge = false, dark = true;
-      queue[0] = i; seen[i] = 1;
-      while (head < tail) {
-        const at = queue[head++], x = at % w, y = Math.floor(at / w);
-        if (!x || x === w - 1 || !y || y === h - 1) touchesEdge = true;
-        if (lab[at * 3] > Math.min(45, color[0] + 8) || p.data[at * 4 + 3] < 190) dark = false;
-        for (const next of [x ? at - 1 : -1, x < w - 1 ? at + 1 : -1, at - w, at + w]) if (next >= 0 && next < n && !mask[next] && !seen[next]) { seen[next] = 1; queue[tail++] = next; }
-      }
-      if (!touchesEdge && dark && tail <= maxHole) {
-        repaired += tail;
-        for (let j = 0; j < tail; j++) mask[queue[j]] = 255;
-      }
-    }
-    return {
-      mask, method: 'reference-color-region-grow',
-      uncertain: counts[dominant] / seeds.length < .4 || !auto.sameFraming || Math.hypot(color[1] - 12, color[2] - 18) < 10 || kept / n < .06 || panels > 8,
-      diagnostics: { panels, repairedTexturePixels: repaired, colorful, hueTolerance }
-    };
-  }
-
-  // 自动分析参考图：自动蒙版 → 带权统计（不框选时的默认路径）
-  function analyzeReferenceAuto(srcW, srcH, weight, p) {
-    const auto = garmentCropAuto(srcW, srcH, weight, p.width, p.height);
-    const seg = referenceGarmentMask(srcW, srcH, weight, p, auto);
-    const selection = { width: p.width, height: p.height, data: new Uint8ClampedArray(p.data) };
-    let total = 0;
-    for (let j = 0; j < p.width * p.height; j++) {
-      const i = j * 4, a = Math.round(p.data[i + 3] * seg.mask[j] / 255);
-      selection.data[i + 3] = a;
-      if (a < 1) { selection.data[i] = selection.data[i + 1] = selection.data[i + 2] = 0; }
-      if (a >= 180) total++;
-    }
-    if (total < 32) throw Error('自动识别的衣服像素不足：请换更清晰的参考图，或手动框选取色范围');
     const sample = { x: 0, y: 0, width: p.width, height: p.height };
-    return { ...statistics(selection, sample), tone: clothTones(selection, sample), method: seg.method, uncertain: seg.uncertain, coverage: Math.round(total / (p.width * p.height) * 100), selection };
+    const weight = (x, y) => mask[y * p.width + x] / 255;
+    const coverage = covered / size;
+    return { ...statistics(p, sample, weight), tone: clothTones(p, sample, weight),
+      method: 'reference-upper-garment', uncertain: coverage < .01, coverage: Math.round(coverage * 100) };
   }
 
 
@@ -853,7 +716,7 @@
         add(adjustment.kind === 'shadows' ? '阴影—曲线' : '高光—曲线', 'curves', 'luminosity', { channels: [points] });
       }
     }
-    add('柔和明暗—曲线', 'curves', 'luminosity', { channels: [base.bright] });
+    if (pipe.mode !== 'mode5') add('柔和明暗—曲线', 'curves', 'luminosity', { channels: [base.bright] });
     if (pipe.mode === 'mode1') {
       add('主色匹配—RGB曲线', 'curves', 'color', { channels: [identityCurve(), ...base.channels] });
       add('颜色增强—纯色填充', 'solid', 'color', { rgb: base.target.map(v => Math.round(clamp(v))) }, pipe.solid.opacity, pipe.solid.fillOpacity);
@@ -862,6 +725,9 @@
       add('颜色辅助—纯色填充', 'solid', 'color', { rgb: base.fillRGB }, pipe.solid.opacity, pipe.solid.fillOpacity);
     } else if (pipe.mode === 'mode3') {
       add('参考明暗色阶—渐变映射', 'gradientMap', 'normal', { stops: base.colorStops }, base.cs);
+    } else if (pipe.mode === 'mode5') {
+      add('亮度层次—色阶', 'levels', 'luminosity', base.levels, base.cs);
+      add('参考颜色—色阶配色', 'solid', 'color', { rgb: base.target }, base.cs);
     } else {
       const adjustment = {};
       for (const ch of ['red', 'green', 'blue']) {
@@ -881,7 +747,7 @@
     clamp, lum, rgbLab, labRgb, setLum, curveLUT, identityCurve, softAnchor, shadowAnchor,
     TONE_Q, statistics, clothTones, softModel, manualColorModel, colorizationModel,
     buildPipeline, buildWeight, analyzeSource, analyzeReference, renderToImageData, hueSaturationRGB,
-    garmentCropAuto, referenceGarmentMask, analyzeReferenceAuto, buildPipelineMode, buildNativeRecipe,
+    analyzeReferenceMask, buildPipelineMode, buildNativeRecipe,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'object' ? window : globalThis);

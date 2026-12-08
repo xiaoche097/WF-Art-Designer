@@ -3,12 +3,13 @@ import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
 import recolor from "./recolorCore.js";
-import { readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
+import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
 import "./RetouchShell.css";
 
 const MODES = [
     ["mode1", "柔和曲线"],
+    ["mode5", "色阶调色"],
     ["mode2", "可选颜色"],
     ["mode3", "渐变映射"],
     ["mode4", "通道混合"],
@@ -89,7 +90,7 @@ function ReferencePreview({ reference, onRegion, disabled }) {
                 },
                 onPointerCancel: () => { start.current = null; setDraft(null); },
             }} />
-            {overlay && <CanvasImage image={overlay} label="自动取色范围" canvasProps={{ className: "wfa-retouch-sample-mask" }} />}
+            {overlay && <CanvasImage image={overlay} label="上衣自动取色范围" canvasProps={{ className: "wfa-retouch-sample-mask" }} />}
             {region && <span aria-hidden="true" className="wfa-retouch-region" style={{
                 left: `${region.x / image.width * 100}%`, top: `${region.y / image.height * 100}%`,
                 width: `${region.width / image.width * 100}%`, height: `${region.height / image.height * 100}%`,
@@ -245,13 +246,11 @@ function BatchRecolor({ connected }) {
                 notify(`正在分析 ${ref.name}…`);
                 await new Promise(resolve => setTimeout(resolve, 0));
                 try {
-                    const { selection, ...stats } = ref.region
+                    const { sampleMask = null, ...stats } = ref.region
                         ? recolor.analyzeReference(ref.image, ref.region)
-                        : recolor.analyzeReferenceAuto(source.image.width, source.image.height, source.weight, ref.image);
-                    const sampleMask = selection && Uint8Array.from({ length: ref.image.width * ref.image.height },
-                        (_, p) => selection.data[p * 4 + 3]);
+                        : await analyzeUpperGarmentReference(ref.image);
                     analyzed.push({ ...ref, stats, sampleMask, confirmed: false,
-                        message: stats.uncertain ? "自动取色待确认" : ref.region ? "手动取色完成" : "自动取色完成" });
+                        message: stats.uncertain ? "上衣取色面积较小，请确认" : ref.region ? "手动取色完成" : "上衣自动取色完成" });
                     count++;
                 } catch (error) {
                     analyzed.push({ ...ref, stats: null, sampleMask: null, confirmed: false, message: error.message, failed: true });
@@ -363,7 +362,7 @@ function BatchRecolor({ connected }) {
                         {enabled.some(ref => ref.id !== current.id) && <button type="button" disabled={busy} onClick={syncSettings}>
                             将当前参数应用到勾选的 SKU
                         </button>}
-                        <p className="wfa-retouch-hint">自动取色有偏差时，可在参考图上拖框选中服装区域。</p>
+                        <p className="wfa-retouch-hint">自动取色仅识别上衣。识别不清时，可在参考图上框选一块上衣布料。</p>
                         <div className="wfa-retouch-images" role="group" aria-label={`${current.name || "当前 SKU"} 图像对比`}>
                             <figure>
                                 <figcaption>SKU 参考图</figcaption>

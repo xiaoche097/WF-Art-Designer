@@ -11,7 +11,9 @@ const skuKey = name => name.trim().normalize('NFC').toLowerCase();
 function skuGroups(target) {
   return Array.from(target.layers || []).filter(layer => layer.kind === constants.LayerKind.GROUP).map(layer => {
     const names = new Set(Array.from(layer.layers || [], child => child.name));
-    return { layer, key: skuKey(layer.name), managed: names.has('柔和明暗—曲线') && [...names].some(name => skuAdjustments.has(name)) };
+    const managed = names.has('柔和明暗—曲线') && [...names].some(name => skuAdjustments.has(name)) ||
+      names.has('亮度层次—色阶') && names.has('参考颜色—色阶配色');
+    return { layer, key: skuKey(layer.name), managed };
   });
 }
 

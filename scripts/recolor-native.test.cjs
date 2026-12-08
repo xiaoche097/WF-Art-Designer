@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const recolor = require("../src/retouch/recolorCore.js");
+const { buildUpperGarmentSample } = require("../src/retouch/clothScope.js");
 
 function sample(rgb) {
     const width = 20, height = 20;
@@ -19,6 +20,51 @@ const stats = {
     src: recolor.analyzeSource(source, new Float32Array(400).fill(1)),
     ref: recolor.analyzeReference(reference, { x: 0, y: 0, width: 20, height: 20 }),
 };
+
+test("automatic SKU sampling isolates the upper garment from skin, hair and similarly colored lower garments", () => {
+    const width = 52, height = 52, count = width * height;
+    const pixels = new Uint8ClampedArray(count * 4);
+    const atr = new Float32Array(count * 18).fill(-5);
+    const selfie = new Float32Array(count * 6).fill(-5);
+    const topColor = [72, 96, 141];
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const p = y * width + x;
+        const head = y >= 4 && y < 13 && x >= 19 && x < 33;
+        const skin = head && x >= 23 || y >= 15 && y < 32 && x >= 12 && x < 18;
+        const hair = head && !skin || y >= 13 && y < 22 && x >= 18 && x < 22;
+        const top = y >= 13 && y < 32 && x >= 18 && x < 34 && !hair;
+        const pants = y >= 32 && y < 48 && x >= 18 && x < 34;
+        const bag = y >= 17 && y < 29 && x >= 34 && x < 43;
+        // The portrait model must protect skin and hair even where the garment model mislabels them.
+        atr[(top || skin || hair ? 4 : pants ? 6 : bag ? 16 : 0) * count + p] = 4;
+        if (top && y < 24) {
+            atr[4 * count + p] = 2;
+            atr[7 * count + p] = 4;
+        } else if (top && y < 26) {
+            atr[7 * count + p] = 3.5;
+        }
+        selfie[p * 6 + (skin ? 2 : hair ? 1 : top || pants ? 4 : bag ? 5 : 0)] = 4;
+        const rgb = top ? topColor : pants || bag ? [91, 106, 154] : skin ? [189, 123, 86] : hair ? [55, 50, 45] : [218, 217, 212];
+        pixels.set([...rgb, 255], p * 4);
+    }
+    const mask = buildUpperGarmentSample({ width, height, pixels }, atr, selfie);
+    assert.ok(mask[24 * width + 27]);
+    assert.ok(mask[19 * width + 27]);
+    assert.ok(mask.every((weight, p) => !weight || topColor.every((channel, c) => pixels[p * 4 + c] === channel)));
+    const result = recolor.analyzeReferenceMask({ width, height, data: pixels }, mask);
+    assert.deepEqual(result.rgb, topColor);
+    assert.equal(result.method, "reference-upper-garment");
+
+    const withoutLower = atr.slice();
+    withoutLower.fill(-5, 6 * count, 7 * count);
+    const strictlyUpper = buildUpperGarmentSample({ width, height, pixels }, withoutLower, selfie);
+    assert.equal(strictlyUpper[19 * width + 27], 0);
+
+    atr.fill(-5, 4 * count, 5 * count);
+    const noTop = buildUpperGarmentSample({ width, height, pixels }, atr, selfie);
+    assert.ok(noTop.every(value => value === 0));
+    assert.throws(() => recolor.analyzeReferenceMask({ width, height, data: pixels }, noTop), /未识别到足够可靠的上衣/);
+});
 
 test("solid fill is independent of color strength in the preview and native recipe", () => {
     for (const mode of ["mode1", "mode2"]) {
@@ -46,6 +92,34 @@ test("solid fill is independent of color strength in the preview and native reci
     }
     const legacy = recolor.buildNativeRecipe(stats).layers.find(layer => layer.kind === "solid");
     assert.equal(legacy.fillOpacity, Math.round(.75 * 255) / 255);
+});
+
+test("levels recolor aligns a pale reference while keeping garment shadows and highlights separated", () => {
+    const native = require("../plugin/host/retouch/recolorNative.js");
+    const pale = {
+        src: { rgb: [103, 107, 113], p10: 62, p50: 107, p90: 151 },
+        ref: { rgb: [222, 214, 199], p10: 212, p50: 215, p90: 218 },
+    };
+    const options = { matchMode: "mode5", colorStrength: 1 };
+    const recipe = native.validate(recolor.buildNativeRecipe(pale, options));
+    const [levels, color] = recipe.layers;
+    assert.equal(levels.kind, "levels");
+    assert.equal(color.blend, "color");
+    assert.deepEqual(color.rgb, pale.ref.rgb);
+    assert.deepEqual(native.descriptor(levels).using.type.adjustment[0].input, levels.input);
+    assert.deepEqual(native.descriptor(levels).using.type.adjustment[0].output, levels.output);
+    assert.throws(() => native.descriptor({ ...levels, input: [100, 100] }), /黑白点/);
+    assert.equal(native.validatePreviewSettings(options).matchMode, "mode5");
+
+    const { transform } = recolor.buildPipelineMode(pale, options);
+    const shadow = recolor.lum(...transform([62, 62, 62]));
+    const mid = recolor.lum(...transform(pale.src.rgb));
+    const highlight = recolor.lum(...transform([151, 151, 151]));
+    assert.ok(Math.abs(mid - recolor.lum(...pale.ref.rgb)) <= 2);
+    assert.ok(mid - shadow >= 20 && highlight - mid >= 15 && highlight < 255);
+    const zero = { ...options, colorStrength: 0 };
+    assert.deepEqual(recolor.buildPipelineMode(pale, zero).transform(pale.src.rgb), pale.src.rgb);
+    assert.ok(recolor.buildNativeRecipe(pale, zero).layers.every(layer => layer.opacity === 0));
 });
 
 test("Photoshop writes editable fills, rejects stale reads and safely handles existing SKU groups", async () => {
@@ -141,4 +215,8 @@ test("Photoshop writes editable fills, rejects stale reads and safely handles ex
     assert.equal(additional.groups[0].name, "SKU 0（2）");
     assert.equal(target.layers.find(layer => layer.name === "SKU 0").visible, false);
     assert.deepEqual(histories, [false, true, true]);
+    const levels = recolor.buildNativeRecipe(stats, { matchMode: "mode5" });
+    const withLevels = await host.place({ ...request, revision: 72, items: [{ name: "色阶 SKU", recipe: levels }] });
+    assert.ok(withLevels.source.existingSkus.some(sku => sku.name === "色阶 SKU" && sku.managed));
+    assert.ok(commands.some(command => command.using?.type?._obj === "levels"));
 });

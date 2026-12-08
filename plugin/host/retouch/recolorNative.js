@@ -1,5 +1,5 @@
 // 可序列化原生调整层配方；Node与UXP共用校验和descriptor转换。
-const MODES = ['mode1', 'mode2', 'mode3', 'mode4'];
+const MODES = ['mode1', 'mode2', 'mode3', 'mode4', 'mode5'];
 const BLENDS = ['normal', 'color', 'luminosity'];
 const RANGES = ['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks'];
 function number(value, min, max, label) {
@@ -32,6 +32,14 @@ function validate(recipe) {
       case 'solid':
         if (!Array.isArray(layer.rgb) || layer.rgb.length!==3)throw Error('填充颜色无效');
         layer.rgb.forEach(v=>number(v,0,255,'rgb'));break;
+      case 'levels':
+        for (const key of ['input', 'output']) {
+          const range = layer[key];
+          if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isInteger) ||
+              range[0] < 0 || range[1] > 255 || range[0] >= range[1]) throw Error('色阶黑白点无效');
+        }
+        number(layer.gamma,.1,9.99,'levels.gamma');
+        break;
       case 'hueSaturation':
         if(typeof layer.colorize!=='boolean')throw Error('着色开关无效');
         number(layer.hue,layer.colorize?0:-180,layer.colorize?359:180,'hue');number(layer.saturation,layer.colorize?0:-100,100,'saturation');break;
@@ -56,6 +64,9 @@ function descriptor(layer) {
   let type;
   if(layer.kind==='solid')return {_obj:'make',_target:[{_ref:'contentLayer'}],using:{_obj:'contentLayer',name:layer.name,mode:{_enum:'blendMode',_value:layer.blend},opacity:percent(layer.opacity),type:{_obj:'solidColorLayer',color:rgb(layer.rgb)}}};
   if(layer.kind==='curves')type={_obj:'curves',presetKind:{_enum:'presetKindType',_value:'presetKindCustom'},adjustment:layer.channels.map((points,i)=>({_obj:'curvesAdjustment',channel:{_ref:'channel',_enum:'channel',_value:['composite','red','grain','blue'][i]},curve:points.map(p=>({_obj:'paint',horizontal:p.input,vertical:p.output}))}))};
+  if(layer.kind==='levels')type={_obj:'levels',presetKind:{_enum:'presetKindType',_value:'presetKindCustom'},adjustment:[{
+    _obj:'levelsAdjustment',channel:{_ref:'channel',_enum:'channel',_value:'composite'},input:layer.input,output:layer.output,gamma:layer.gamma,
+  }]};
   if(layer.kind==='hueSaturation')type={_obj:'hueSaturation',presetKind:{_enum:'presetKindType',_value:'presetKindCustom'},colorize:layer.colorize,adjustment:[{_obj:'hueSatAdjustmentV2',hue:layer.hue,saturation:layer.saturation,lightness:0}]};
   if(layer.kind==='selectiveColor')type={_obj:'selectiveColor',presetKind:{_enum:'presetKindType',_value:'presetKindCustom'},method:{_enum:'correctionMethod',_value:'absolute'},colorCorrection:RANGES.map(range=>({_obj:'colorCorrection',colors:{_enum:'colors',_value:range},cyan:layer.adjustment[range].c,magenta:layer.adjustment[range].m,yellow:layer.adjustment[range].y,black:layer.adjustment[range].k}))};
   if(layer.kind==='gradientMap')type={_obj:'gradientMapClass',reverse:false,dither:false,gradient:{_obj:'gradientClassEvent',name:'来福参考色',gradientForm:{_enum:'gradientForm',_value:'customStops'},interfaceIconFrameDimmed:4096,colors:layer.stops.map(s=>({_obj:'colorStop',color:rgb([s.color.r,s.color.g,s.color.b]),type:{_enum:'colorStopType',_value:'userStop'},location:Math.round(s.location*4096),midpoint:50})),transparency:[0,4096].map(location=>({_obj:'transferSpec',opacity:percent(1),location,midpoint:50}))}};

@@ -1,4 +1,5 @@
 import recolor from "./recolorCore.js";
+import { findUpperGarmentSample } from "./clothMask.js";
 
 const MAX_EDGE = 640;
 
@@ -56,6 +57,16 @@ export function referenceFromFile(file, maxEdge = MAX_EDGE) {
         };
         image.src = url;
     });
+}
+
+export async function analyzeUpperGarmentReference(image) {
+    let sampleMask;
+    try {
+        sampleMask = await findUpperGarmentSample({ width: image.width, height: image.height, pixels: image.data });
+    } catch (error) {
+        throw new Error(`上衣识别失败：${error.message || error}。请手动框选上衣布料。`);
+    }
+    return { ...recolor.analyzeReferenceMask(image, sampleMask), sampleMask };
 }
 
 export function overlayPreview(original, painted) {
