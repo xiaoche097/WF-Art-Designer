@@ -1339,7 +1339,7 @@ export function RunninghubShell({ isActiveProduct = true, browserPreview = false
                     stored={personalLibrary} setStored={setPersonalLibrary} />
             </div>
             <div className="wfa-workspace" hidden={activeProductMode !== "ps-tools"}>
-                <PsTools />
+                <PsTools active={activeProductMode === "ps-tools"} />
             </div>
             <div className="wfa-workspace" hidden={activeProductMode !== "creative"}>
                 <CreativeCenter onSend={useLibraryText} imageRequestRef={zhiyingImageRequestRef} />

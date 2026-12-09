@@ -6,6 +6,7 @@ import retouchHost from "./retouch/retouchHost.js";
 import edgePushHost from "./retouch/edgePushHost.js";
 import clothHost from "./retouch/clothHost.js";
 import { runPsScript } from "./psScripts.js";
+import batchExportHost from "./batchExportHost.js";
 import { A_PLUS } from "../../src/ps-tools/aPlusCrop.js";
 import { createCreativeZip, encodeCreativeZipText, maxCreativeZipBytes } from "./creativeZip.js";
 import { pluginInstallerUrl } from "../../src/utils/pluginReleases.js";
@@ -66,27 +67,30 @@ const _notificationSubs = new Map();
 const _rhAiAppAbortByRequestId = new Map();
 
 function wfArtAssistantNotificationEventList(events) {
-    if (!Array.isArray(events)) return [{ event: "set" }];
-    return events.map((event) => (typeof event === "string" ? { event } : event));
+    if (!Array.isArray(events)) return ["set"];
+    return events.map(event => typeof event === "string" ? event : event.event);
 }
 
-function wfArtAssistantAddPsNotificationBridge(events, listenerId, sendToWebview) {
+async function wfArtAssistantAddPsNotificationBridge(events, listenerId, sendToWebview) {
     const eventArr = wfArtAssistantNotificationEventList(events);
     const listener = (eventName) => sendToWebview({ type: "ps.notification", listenerId, event: eventName });
     const subscription = photoshop.action.addNotificationListener(eventArr, listener);
     _notificationSubs.set(listenerId, { subscription, listener, eventArr });
+    try {
+        await subscription;
+    } catch (error) {
+        _notificationSubs.delete(listenerId);
+        throw error;
+    }
     return { ok: true };
 }
 
-function wfArtAssistantRemovePsNotificationBridge(listenerId) {
+async function wfArtAssistantRemovePsNotificationBridge(listenerId) {
     const stored = _notificationSubs.get(listenerId);
     if (!stored) return { ok: true };
     try {
-        const remove = stored.subscription?.remove;
-        if (typeof remove === "function") remove.call(stored.subscription);
-        else if (typeof photoshop.action.removeNotificationListener === "function") {
-            photoshop.action.removeNotificationListener(stored.eventArr, stored.listener);
-        }
+        await stored.subscription;
+        await photoshop.action.removeNotificationListener(stored.eventArr, stored.listener);
     } catch (error) {
         console.warn("[WfArtAssistant Bridge] removeNotificationListener:", error);
     }
@@ -1696,6 +1700,17 @@ export function setupBridge(webviewEl, onReady) {
                 case "psScripts.run":
                     result = await runPsScript(args[0]);
                     break;
+                case "batchExport.list":
+                    result = batchExportHost.list();
+                    break;
+                case "batchExport.preview":
+                    result = await batchExportHost.preview(args[0]);
+                    break;
+                case "batchExport.run":
+                    result = await batchExportHost.run(args[0], extra => sendToWebview({
+                        type: "uxp.progress", domain: "batchExport", requestId: id, phase: "exporting", extra,
+                    }));
+                    break;
                 case "cloth.inspect":
                     result = await clothHost.inspect();
                     break;
@@ -1881,12 +1896,12 @@ export function setupBridge(webviewEl, onReady) {
                 }
                 case "ps.addNotificationListener": {
                     const [events, listenerId] = args;
-                    result = wfArtAssistantAddPsNotificationBridge(events, listenerId, sendToWebview);
+                    result = await wfArtAssistantAddPsNotificationBridge(events, listenerId, sendToWebview);
                     break;
                 }
                 case "ps.removeNotificationListener": {
                     const [listenerId] = args;
-                    result = wfArtAssistantRemovePsNotificationBridge(listenerId);
+                    result = await wfArtAssistantRemovePsNotificationBridge(listenerId);
                     break;
                 }
                 case "ps.commandOpenDocument": {

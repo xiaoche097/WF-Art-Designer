@@ -482,6 +482,10 @@ export function downloadAndSaveImageInHost(payload, onProgress) {
     return rpcWithSinglePayload("network.downloadAndSave", payload, onProgress).promise;
 }
 
+export function exportLayersInHost(payload, onProgress) {
+    return rpcWithSinglePayload("batchExport.run", payload, onProgress).promise;
+}
+
 export function runRunningHubAiAppInHost(payload, onProgress) {
     if (!hasHostEndpoint()) {
         return { requestId: 0, promise: Promise.reject(unavailableError("runRunningHubAiAppInHost")) };

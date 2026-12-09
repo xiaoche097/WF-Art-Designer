@@ -2,10 +2,11 @@ import React, { useRef, useState } from "react";
 import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { APlusCrop } from "./APlusCrop.jsx";
+import { BatchExport } from "./BatchExport.jsx";
 import { PS_SCRIPTS } from "./catalog.js";
 import "./PsTools.css";
 
-export function PsTools() {
+export function PsTools({ active }) {
     const connected = isInWebView();
     const lock = useRef(false);
     const [runningId, setRunningId] = useState(null);
@@ -29,6 +30,7 @@ export function PsTools() {
 
     return <div className="wfa-ps-tools">
         <WorkspaceHeader title="PS 工具" />
+        <BatchExport connected={connected} active={active} />
         <section className="wfa-ps-tools-card" aria-labelledby="wfa-ps-scripts-title">
             <div className="wfa-ps-tools-heading">
                 <h3 id="wfa-ps-scripts-title">脚本</h3>
