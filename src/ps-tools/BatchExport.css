@@ -1,5 +1,8 @@
 .wfa-batch-export { container-type: inline-size; }
-.wfa-batch-export-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wfa-batch-export-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.wfa-batch-export-header button { white-space: nowrap; }
+.wfa-batch-export-header-actions { display: flex; align-items: center; gap: 4px; }
+.wfa-batch-export-header .wfa-batch-export-document { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wfa-batch-export button, .wfa-batch-export select {
     min-height: 32px;
     padding: 4px 8px;
@@ -15,7 +18,7 @@
 .wfa-batch-export :is(button, select, input):focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }
 .wfa-batch-export button:disabled { opacity: .55; }
 .wfa-batch-export input { accent-color: var(--wf-accent); }
-.wfa-batch-export-body { display: grid; gap: 8px; padding: 0 12px 12px; }
+.wfa-batch-export-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 12px 12px; }
 .wfa-batch-export-assets { min-width: 0; border: 1px solid var(--wf-border); border-radius: 6px; }
 .wfa-batch-export-selection { padding: 8px; border: 1px solid var(--wf-border); border-radius: 6px; background: var(--wf-field); }
 .wfa-batch-export-selection strong { font-size: 14px; }
@@ -49,9 +52,7 @@
 }
 .wfa-batch-export-preview img { max-width: 100%; max-height: 208px; object-fit: contain; }
 .wfa-batch-export-settings {
-    display: grid;
-    gap: 8px;
-    min-width: 0;
+    min-inline-size: 0;
     margin: 0;
     padding: 8px;
     border: 1px solid var(--wf-border);
@@ -59,18 +60,24 @@
     font-size: 12px;
 }
 .wfa-batch-export-settings legend { padding: 0 4px; color: var(--wf-muted); }
-.wfa-batch-export-quality, .wfa-batch-export-folder, .wfa-batch-export-scale, .wfa-batch-export-color { display: flex; align-items: center; gap: 8px; }
-.wfa-batch-export-quality input { flex: 1; min-width: 0; }
+.wfa-batch-export-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.wfa-batch-export-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wfa-batch-export-options label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.wfa-batch-export-options select, .wfa-batch-export-quality input { width: 100%; min-width: 0; margin: 0; }
+.wfa-batch-export-quality { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .wfa-batch-export-quality output { min-width: 16px; text-align: center; font-weight: 650; }
-.wfa-batch-export-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wf-muted); }
-.wfa-batch-export-folder button { flex: none; }
-.wfa-batch-export .wfa-batch-export-save { background: var(--wf-accent); color: var(--wf-bg); font-weight: 650; }
-.wfa-batch-export .wfa-batch-export-save:not(:disabled):hover { background: var(--wf-accent); filter: brightness(1.08); }
+.wfa-batch-export-color { display: flex; align-items: center; gap: 6px; }
+.wfa-batch-export-folder { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.wfa-batch-export-folder span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wf-muted); }
+.wfa-batch-export-folder button { white-space: nowrap; }
+.wfa-batch-export .wfa-batch-export-save { background: var(--wf-accent); color: var(--wf-on-accent); font-weight: 650; }
+.wfa-batch-export .wfa-batch-export-save:not(:disabled):hover { background: var(--wf-accent-hover); }
+.wfa-batch-export-overwrite { text-align: center; }
 .wfa-batch-export [data-error] p { color: inherit; }
 .wfa-batch-export .wfa-ps-tools-status li { overflow-wrap: anywhere; }
 
-@container (min-width: 410px) {
-    .wfa-batch-export-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@container (min-width: 600px) {
+    .wfa-batch-export-body { grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); align-items: start; }
     .wfa-batch-export-assets { grid-column: 1; }
     .wfa-batch-export-settings { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
 }

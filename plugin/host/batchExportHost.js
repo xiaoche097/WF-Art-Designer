@@ -112,13 +112,10 @@ async function preview({ docId, layerId, format }) {
     }, { commandName: "批量导出 · 预览" });
 }
 
-function fileName(name, used, format) {
+function fileName(name, format) {
     const clean = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s*\.(?:jpe?g|png)$/i, "").trim().slice(0, 100).replace(/[. ]+$/, "");
     const stem = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(clean) ? `_${clean}` : clean || "图层";
-    let file = `${stem}.${format}`;
-    for (let n = 2; used.has(file.toLowerCase()); n++) file = `${stem}_${n}.${format}`;
-    used.add(file.toLowerCase());
-    return file;
+    return `${stem}.${format}`;
 }
 
 async function run({ docId, ids, selectedCount, folderToken, format, quality, scale, convertSRGB }, onProgress) {
@@ -136,7 +133,14 @@ async function run({ docId, ids, selectedCount, folderToken, format, quality, sc
         if (current.selectedCount !== selectedCount || items.length !== ids.length || items.some((item, index) => item.id !== ids[index])) {
             throw Error("Photoshop 中选中的图层已变化，请重新确认数量后导出");
         }
-        const used = new Set((await folder.getEntries()).map(entry => entry.name.toLowerCase()));
+        const names = items.map(item => fileName(item.name, format));
+        const paths = new Set();
+        for (const name of names) {
+            const key = name.toLowerCase();
+            if (paths.has(key)) throw Error(`本批次有多个选中项将导出为「${name}」，请先调整图层名称。`);
+            paths.add(key);
+        }
+        const subfolders = new Set((await folder.getEntries()).filter(entry => entry.isFolder).map(entry => entry.name.toLowerCase()));
         return withCopy(doc, context, async copy => {
             if (scale !== 100) await copy.resizeImage(...dimensions(copy, scale / 100));
             if (convertSRGB && copy.colorProfileName !== SRGB) {
@@ -144,18 +148,19 @@ async function run({ docId, ids, selectedCount, folderToken, format, quality, sc
             }
             const files = [], failures = [];
             const changes = [];
-            for (const item of items) {
+            for (const [index, item] of items.entries()) {
                 if (context.isCancelled) break;
                 for (const { layer, visible } of changes.reverse()) layer.visible = visible;
                 changes.length = 0;
                 let output;
                 try {
+                    const name = names[index];
+                    if (subfolders.has(name.toLowerCase())) throw Error(`输出目录已有名为「${name}」的子文件夹`);
                     isolate(copy, item, changes);
-                    const name = fileName(item.name, used, format);
                     output = await folder.createFile(temporaryName(format), { overwrite: false });
                     if (format === "png") await copy.saveAs.png(output, {}, true);
                     else await copy.saveAs.jpg(output, { quality: jpegQuality[quality - 1], embedColorProfile: true, matteColor: constants.MatteColor.WHITE }, true);
-                    await folder.renameEntry(output, name, { overwrite: false });
+                    await folder.renameEntry(output, name, { overwrite: true });
                     files.push(name);
                 } catch (error) {
                     let detail = error.message || String(error);

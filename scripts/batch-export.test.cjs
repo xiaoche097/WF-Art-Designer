@@ -2,11 +2,11 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const Module = require("node:module");
 
-test("exports isolated layers and clipping groups, preserves the source, and keeps existing files", async () => {
+test("replaces matching JPG and PNG files after encoding, preserves failed exports, and rejects duplicate targets", async () => {
     const layers = [
         { id: 1, kind: "curves", visible: true, isClippingMask: true },
         { id: 2, name: "look.jpg", kind: "pixel", visible: true },
-        { id: 3, name: "look", kind: "group", visible: false, layers: [
+        { id: 3, name: "look second", kind: "group", visible: false, layers: [
             { id: 31, name: "内层 1", kind: "pixel", visible: true },
             { id: 32, name: "内层 2", kind: "pixel", visible: false },
         ] },
@@ -26,14 +26,15 @@ test("exports isolated layers and clipping groups, preserves the source, and kee
                 return { name, files, async delete() { files.delete(name); }, async read() { return [255, 216, 255, 217]; } };
             },
             async renameEntry(file, name, options) {
-                assert.equal(options.overwrite, false);
-                assert.ok(!files.has(name));
+                assert.equal(options.overwrite, true);
                 assert.ok(files.delete(file.name));
+                const previous = [...files].find(path => path.toLowerCase() === name.toLowerCase());
+                if (previous) files.delete(previous);
                 files.add(name);
             },
         };
     }
-    const folder = makeFolder(["LOOK.JPG"]), temporary = makeFolder();
+    const folder = makeFolder(["LOOK.JPG", "failed.jpg", "内层 2.PNG"]), temporary = makeFolder();
     const saves = [], copies = [], progress = [];
     const doc = {
         id: 40, title: "Lookbook", width: 1800, height: 2400, mode: "rgb", bitsPerChannel: 8,
@@ -102,11 +103,15 @@ test("exports isolated layers and clipping groups, preserves the source, and kee
     const settings = { format: "jpg", folderToken: "photos", quality: 7, scale: 50, convertSRGB: true };
     await assert.rejects(host.run({ ...settings, docId: 9, ids: [2], selectedCount: 1 }), /文档已切换/);
     await assert.rejects(host.run({ ...settings, docId: 40, ids: [2, 4], selectedCount: 2 }), /选中的图层已变化/);
+    layers[2].name = "LOOK";
+    await assert.rejects(host.run({ ...settings, docId: 40, ids: [2, 3], selectedCount: 2 }), /本批次有多个选中项/);
+    assert.deepEqual([...folder.files], ["LOOK.JPG", "failed.jpg", "内层 2.PNG"]);
+    layers[2].name = "look second";
     doc.activeLayers = [layers[2], layers[1], layers[3], layers[4], layers[5]];
     const result = await host.run({ ...settings, docId: 40, ids: [2, 3, 4, 5], selectedCount: 5 }, update => progress.push(update.done));
-    assert.deepEqual(result.files, ["look_2.jpg", "look_3.jpg", "_CON.jpg"]);
+    assert.deepEqual(result.files, ["look.jpg", "look second.jpg", "_CON.jpg"]);
     assert.deepEqual(result.failures, [{ name: "failed", detail: "encoder failed" }]);
-    assert.deepEqual([...folder.files], ["LOOK.JPG", ...result.files]);
+    assert.deepEqual([...folder.files], ["failed.jpg", "内层 2.PNG", ...result.files]);
     assert.deepEqual(saves.map(item => item.visible), [[1, 2], [3], [4]]);
     for (const item of saves) {
         assert.equal(item.quality, 12);
@@ -123,6 +128,7 @@ test("exports isolated layers and clipping groups, preserves the source, and kee
     assert.deepEqual(host.list().layers.map(({ id }) => id), [32]);
     const png = await host.run({ ...settings, format: "png", quality: undefined, docId: 40, ids: [32], selectedCount: 1 }, () => {});
     assert.deepEqual(png.files, ["内层 2.png"]);
+    assert.deepEqual([...folder.files], ["failed.jpg", ...result.files, "内层 2.png"]);
     assert.equal(copies[2].closed, true);
     assert.deepEqual(layers[2].layers.map(layer => layer.visible), [true, false]);
 });

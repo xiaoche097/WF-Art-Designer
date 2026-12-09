@@ -4,6 +4,7 @@ import "./BatchExport.css";
 
 export function BatchExport({ connected, active }) {
     const [document, setDocument] = useState(null);
+    const [collapsed, setCollapsed] = useState(false);
     const [preview, setPreview] = useState(null);
     const [folder, setFolder] = useState(null);
     const [quality, setQuality] = useState(7);
@@ -120,9 +121,17 @@ export function BatchExport({ connected, active }) {
     return <section className="wfa-ps-tools-card wfa-batch-export" aria-labelledby="wfa-batch-export-title">
         <div className="wfa-ps-tools-heading wfa-batch-export-header">
             <div><h3 id="wfa-batch-export-title">批量导出</h3>
-                <p>{document?.title || "先在 Photoshop 图层面板选中要导出的图层或组。"}</p></div>
-            <button type="button" disabled={disabled} onClick={readLayers}>重新读取选中项</button>
+                {collapsed ? (document && <p>已选中 {selectedCount} 项 · 将导出 {layers.length} 张</p>)
+                    : document ? <p className="wfa-batch-export-document" title={document.title}>{document.title}</p>
+                    : <p>先在 Photoshop 图层面板选中要导出的图层或组。</p>}</div>
+            <div className="wfa-batch-export-header-actions">
+                {!collapsed && <button type="button" disabled={disabled} onClick={readLayers}>刷新选中项</button>}
+                <button type="button" aria-expanded={!collapsed} aria-controls="wf-batch-export-content" onClick={() => setCollapsed(current => !current)}>
+                    {collapsed ? "展开" : "收起"}
+                </button>
+            </div>
         </div>
+        <div id="wf-batch-export-content" hidden={collapsed}>
         {readError && <p className="wfa-ps-tools-status" data-error role="status">{readError}</p>}
         {document && <div className="wfa-batch-export-body" aria-busy={reading}>
             <div className="wfa-batch-export-selection" role="status">
@@ -143,24 +152,30 @@ export function BatchExport({ connected, active }) {
             </details>}
             <fieldset disabled={disabled || !layers.length} className="wfa-batch-export-settings">
                 <legend>统一导出设置</legend>
-                <label className="wfa-batch-export-scale">格式 <select value={format} onChange={event => { setFormat(event.target.value); setPreview(null); }}>
-                    <option value="jpg">JPG</option><option value="png">PNG</option>
-                </select></label>
-                {format === "jpg" && <div className="wfa-batch-export-quality"><label htmlFor="wf-batch-quality">JPG 品质</label>
-                    <input id="wf-batch-quality" type="range" min="1" max="7" step="1" value={quality} onChange={event => setQuality(Number(event.target.value))} />
-                    <output htmlFor="wf-batch-quality">{quality}</output></div>}
-                <label className="wfa-batch-export-scale">缩放 <select value={scale} onChange={event => setScale(Number(event.target.value))}>
-                    {[100, 75, 50, 25].map(value => <option key={value} value={value}>{value}%</option>)}
-                </select></label>
-                <label className="wfa-batch-export-color"><input type="checkbox" checked={convertSRGB} onChange={event => setConvertSRGB(event.target.checked)} /> 转换为 sRGB</label>
-                <div className="wfa-batch-export-folder"><button type="button" onClick={chooseFolder}>选择文件夹</button>
-                    <span title={folder?.nativePath}>{folder ? folder.nativePath || folder.name : "导出时选择"}</span></div>
-                <button className="wfa-batch-export-save" type="button" onClick={save}>导出 {layers.length} 张 {format.toUpperCase()}</button>
+                <div className="wfa-batch-export-fields">
+                    <div className="wfa-batch-export-options">
+                        <label>格式 <select value={format} onChange={event => { setFormat(event.target.value); setPreview(null); }}>
+                            <option value="jpg">JPG</option><option value="png">PNG</option>
+                        </select></label>
+                        <label>缩放 <select value={scale} onChange={event => setScale(Number(event.target.value))}>
+                            {[100, 75, 50, 25].map(value => <option key={value} value={value}>{value}%</option>)}
+                        </select></label>
+                    </div>
+                    {format === "jpg" && <div className="wfa-batch-export-quality"><label htmlFor="wf-batch-quality">JPG 品质</label>
+                        <input id="wf-batch-quality" type="range" min="1" max="7" step="1" value={quality} onChange={event => setQuality(Number(event.target.value))} />
+                        <output htmlFor="wf-batch-quality">{quality}</output></div>}
+                    <label className="wfa-batch-export-color"><input type="checkbox" checked={convertSRGB} onChange={event => setConvertSRGB(event.target.checked)} /> 转换为 sRGB</label>
+                    <div className="wfa-batch-export-folder"><button type="button" onClick={chooseFolder}>选择文件夹</button>
+                        <span title={folder?.nativePath}>{folder ? folder.nativePath || folder.name : "导出时选择"}</span></div>
+                    <button className="wfa-batch-export-save" type="button" onClick={save}>导出 {layers.length} 张 {format.toUpperCase()}</button>
+                    <p className="wfa-batch-export-overwrite">同名文件会直接替换</p>
+                </div>
             </fieldset>
         </div>}
         {status && <div className="wfa-ps-tools-status" data-error={status.error || undefined} role="status">
             <p>{status.text}</p>
             {status.failures?.length > 0 && <ul>{status.failures.map((failure, index) => <li key={index}>{failure.name} · {failure.detail}</li>)}</ul>}
         </div>}
+        </div>
     </section>;
 }
