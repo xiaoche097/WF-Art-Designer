@@ -392,4 +392,15 @@ function buildUpperGarmentSample({ pixels, width, height }, atr, selfie) {
     return insetConfidenceMask(mask, mask, width, height).map(value => value ? 255 : 0);
 }
 
-module.exports = { buildClothingScope, buildUpperGarmentSample };
+function buildEdgeGarmentEvidence({ pixels, width, height }, atr, selfie) {
+    const person = portraitEvidence(selfie, width, height);
+    const { regions, margin, protectedMargin, accessoryMargin } = garmentEvidence(atr, width, height);
+    return regions.map((region, p) => {
+        const reliable = margin[p] >= 1.5 || (person.portrait && person.clothes[p] >= 2.5 &&
+            margin[p] >= 0 && protectedMargin[p] <= 0 && accessoryMargin[p] <= 0);
+        return region !== 4 && pixels[p * 4 + 3] >= 245 && reliable && !person.skin[p] &&
+            person.body[p] > -1 && (!person.portrait || person.clothes[p] >= 1.25) ? region : 0;
+    });
+}
+
+module.exports = { buildClothingScope, buildUpperGarmentSample, buildEdgeGarmentEvidence };

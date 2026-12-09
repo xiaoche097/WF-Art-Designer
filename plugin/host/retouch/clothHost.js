@@ -470,4 +470,4 @@ async function segment({ id, token, points }) {
     }
 }
 
-module.exports = { inspect, openImage, prepareCopy, read, sampleDetail, apply, segment, getPreview, validateSettings, registerScope };
+module.exports = { inspect, openImage, prepareCopy, read, sampleDetail, apply, segment, getPreview, validateSettings, registerScope, readRegion, makePreview, captureRegion };

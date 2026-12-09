@@ -3,6 +3,7 @@
  * Handle postMessage requests from WebView and return serializable results. */
 import { runAiAppAndWaitInHost } from "./runninghubAiAppRunnerHost.js";
 import retouchHost from "./retouch/retouchHost.js";
+import edgePushHost from "./retouch/edgePushHost.js";
 import clothHost from "./retouch/clothHost.js";
 import { runPsScript } from "./psScripts.js";
 import { A_PLUS } from "../../src/ps-tools/aPlusCrop.js";
@@ -1729,6 +1730,15 @@ export function setupBridge(webviewEl, onReady) {
                     result = { ok: true };
                     break;
                 }
+                case "edgePush.read":
+                    result = await edgePushHost.read();
+                    break;
+                case "edgePush.detect":
+                    result = edgePushHost.detect(args[0]);
+                    break;
+                case "edgePush.apply":
+                    result = await edgePushHost.apply(args[0]);
+                    break;
                 case "retouch.inspect":
                     result = await retouchHost.inspect();
                     break;

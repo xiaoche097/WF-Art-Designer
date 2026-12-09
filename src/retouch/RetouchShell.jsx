@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
+import { EdgePushTool } from "./EdgePushTool.jsx";
 import recolor from "./recolorCore.js";
 import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
@@ -457,10 +458,12 @@ export function RetouchShell() {
             <button type="button" aria-pressed={tool === "recolor"} onClick={() => setTool("recolor")}>批量调色</button>
             <button type="button" aria-pressed={tool === "quality"} onClick={() => setTool("quality")}>成片质检</button>
             <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>衣物美化</button>
+            <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>自动推边</button>
         </nav>
         {!connected && <p className="wfa-retouch-notice">网页可查看界面与导入参考图。读取、调整及质检文档需在 Photoshop 面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
         <div hidden={tool !== "quality"}><QualityCheck connected={connected} /></div>
         <div hidden={tool !== "cloth"}><ClothTool connected={connected} /></div>
+        <div hidden={tool !== "edgePush"}><EdgePushTool connected={connected} /></div>
     </div>;
 }

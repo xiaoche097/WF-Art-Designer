@@ -1,5 +1,5 @@
 import { env, InferenceSession, Tensor } from "onnxruntime-web/wasm";
-import { buildClothingScope, buildUpperGarmentSample } from "./clothScope.js";
+import { buildClothingScope, buildUpperGarmentSample, buildEdgeGarmentEvidence } from "./clothScope.js";
 
 const GARMENT_EDGE = 512;
 const PROTECTION_EDGE = 256;
@@ -127,4 +127,9 @@ export async function findClothes(frame, limit, hasManualLimit) {
 export async function findUpperGarmentSample(frame) {
     const { atr, selfie } = await inferClothing(frame);
     return buildUpperGarmentSample(frame, atr, selfie);
+}
+
+export async function findEdgeGarmentEvidence(frame) {
+    const { atr, selfie } = await inferClothing(frame);
+    return buildEdgeGarmentEvidence(frame, atr, selfie);
 }
