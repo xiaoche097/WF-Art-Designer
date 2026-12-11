@@ -1,3 +1,5 @@
+import { isNanoBanana3 } from "./nanoBanana3.js";
+
 const GEMINI_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
 const GEMINI_WIDE_RATIOS = [...GEMINI_RATIOS, "1:4", "4:1", "1:8", "8:1"];
 const GPT_IMAGE_SIZES = ["1024x1024", "1024x1536", "1536x1024"];
@@ -67,6 +69,11 @@ function documentedOptions(model, protocol) {
 
 function tierProfile(model, protocol) {
     const name = model.replace(/^zhiying\//i, "");
+    if (isNanoBanana3(name)) {
+        return { sizes: ["1K", "2K", "4K", "8K"], ratios: GEMINI_WIDE_RATIOS,
+            openAiSizeMode: protocol === "openai" ? "ratio-and-resolution" : undefined,
+            autoSize: true, autoRatio: true };
+    }
     if (/^gemini-nano-banana-2\.1$/i.test(name)) {
         return { sizes: NANO_BANANA_21_SIZES, ratios: GEMINI_WIDE_RATIOS,
             openAiSizeMode: protocol === "openai" ? "ratio-and-resolution" : undefined, autoSize: true, autoRatio: true };

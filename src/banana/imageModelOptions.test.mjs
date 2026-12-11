@@ -3,6 +3,46 @@ import { test } from "node:test";
 import { openAiImageSizeFields, readModelImageOptions, resolveModelImageSelection } from "./imageModelOptions.js";
 import { fetchBananaModels, runBananaImage } from "./bananaApi.js";
 import { imageModelKind } from "./imageModelFilter.js";
+import { nanoBanana3ImageOptions, nanoBanana3Payload } from "./nanoBanana3.js";
+
+test("Nano Banana 3 keeps generation, masked editing and upscaling options separate", () => {
+    const model = "gemini-nano-banana-3";
+    const options = readModelImageOptions(null, model, "gemini");
+    assert.deepEqual(options.sizes, ["1K", "2K", "4K", "8K"]);
+    assert.equal(options.ratios.length, 14);
+    assert.ok(options.ratios.includes("1:8"));
+    assert.equal(resolveModelImageSelection(options, null, "gemini").size, "2K");
+    const upscale = nanoBanana3ImageOptions(options, "upscale");
+    assert.deepEqual(upscale.sizes, ["2K", "4K", "8K"]);
+    assert.deepEqual(upscale.ratios, []);
+    const image = { base64: "AQID", mimeType: "image/png" };
+    const up = nanoBanana3Payload({ model, imageTool: "upscale", size: "8K", aspectRatio: "1:8", googleSearch: "images" }, [image], options);
+    assert.deepEqual(up.generationConfig, { responseModalities: ["IMAGE"], imageConfig: { imageSize: "8K", task: "UPSCALE" } });
+    assert.equal(up.contents[0].parts.length, 1);
+    assert.equal(up.tools, undefined);
+    const mask = nanoBanana3Payload({ model, imageTool: "mask", size: "8K", aspectRatio: "1:8", mask: image, prompt: "Replace the button" }, [image], options);
+    assert.equal(mask.generationConfig.imageConfig, undefined);
+    assert.deepEqual(mask.contents[0].parts.slice(0, 2).map(part => part.imageMetadata.referenceType), ["BASE_IMAGE", "MASK"]);
+});
+
+test("Nano Banana 3 sends search for both generation and editing and reads streamed 8K output", async t => {
+    const requests = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        requests.push({ url: String(url), body: JSON.parse(options.body) });
+        const result = { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "AQID" } }] } }] };
+        return new Response(String(url).includes("alt=sse") ? `data: ${JSON.stringify(result)}\r\n\r\n` : JSON.stringify(result));
+    });
+    const config = { baseUrl: "https://generativelanguage.googleapis.com", apiKey: "test-key", protocol: "gemini" };
+    const task = { model: "gemini-nano-banana-3", prompt: "A picture", size: "8K", aspectRatio: "4:1", googleSearch: "web" };
+    assert.deepEqual(await runBananaImage(config, task), ["data:image/png;base64,AQID"]);
+    assert.match(requests[0].url, /:streamGenerateContent\?alt=sse$/);
+    assert.deepEqual(requests[0].body.generationConfig.imageConfig, { imageSize: "8K", aspectRatio: "4:1" });
+    assert.deepEqual(requests[0].body.tools, [{ googleSearch: { searchTypes: { webSearch: {} } } }]);
+    await runBananaImage(config, { ...task, size: "2K", googleSearch: "images" }, { base64: "AQID" });
+    assert.match(requests[1].url, /:generateContent$/);
+    assert.deepEqual(requests[1].body.tools, [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }]);
+    assert.ok(requests[1].body.contents[0].parts.some(part => part.inlineData));
+});
 
 test("advertised options override the model catalog and stale selections are removed", () => {
     const options = readModelImageOptions({ capabilities: { image: {

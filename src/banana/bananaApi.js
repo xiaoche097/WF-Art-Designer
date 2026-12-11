@@ -3,7 +3,8 @@ import { openAiImageSizeFields, readModelImageOptions } from "./imageModelOption
 import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
 import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
-import { backgroundPrompt, imageBackgroundOptions, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
+import { backgroundPrompt, imageBackgroundOptions, validateBinaryMask, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
+import { geminiSearchTools, isNanoBanana3, nanoBanana3Payload } from "./nanoBanana3.js";
 
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
@@ -104,7 +105,8 @@ export async function fetchBananaModels(config) {
     }));
     const models = Object.keys(byModel);
     const excludedModels = [...excluded].filter(id => !Object.hasOwn(byModel, id));
-    return { models, byModel, excludedModels, endpointLabel: checked.endpointLabel, latencyMs: Date.now() - start };
+    const modelNames = Object.fromEntries(models.filter(isNanoBanana3).map(id => [id, "Nano Banana 3"]));
+    return { models, byModel, modelNames, excludedModels, endpointLabel: checked.endpointLabel, latencyMs: Date.now() - start };
 }
 
 function dataImage(base64, mimeType = "image/png") {
@@ -114,6 +116,7 @@ function dataImage(base64, mimeType = "image/png") {
 function geminiResults(json) {
     return (json.candidates || []).flatMap((candidate) =>
         (candidate.content?.parts || []).flatMap((part) => {
+            if (part.thought) return [];
             const image = part.inlineData || part.inline_data;
             return image?.data ? [dataImage(image.data, image.mimeType || image.mime_type)] : [];
         })
@@ -210,18 +213,31 @@ async function runGemini(config, task, images) {
         ...(task.size ? { imageSize: task.size } : {}),
         ...(task.aspectRatio ? { aspectRatio: task.aspectRatio } : {}),
     };
-    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:generateContent`, {
+    const nano3 = isNanoBanana3(task.model);
+    const body = nano3 ? nanoBanana3Payload(task, images, task.modelImageOptions ?? readModelImageOptions(null, task.model, GEMINI_IMAGES)) : {
+        contents: [{ role: "user", parts }],
+        ...(task.googleSearch && geminiSearchTools(task.googleSearch) ? { tools: geminiSearchTools(task.googleSearch) } : {}),
+        generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...(Object.keys(imageConfig).length ? { imageConfig } : {}) },
+    };
+    if (nano3 && task.imageTool === "mask") await validateBinaryMask(images[0], task.mask);
+    const stream = nano3 && body.generationConfig.imageConfig?.imageSize === "8K" &&
+        new URL(config.baseUrl).hostname === "generativelanguage.googleapis.com";
+    const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:${method}`, {
         method: "POST",
         headers: headers(config),
-        body: JSON.stringify({
-            contents: [{ role: "user", parts }],
-            generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...(Object.keys(imageConfig).length ? { imageConfig } : {}) },
-        }),
+        body: JSON.stringify(body),
         timeoutMs: task.timeoutMs,
         hostTimeoutBufferMs: 0,
         signal: task.signal,
     }), task.signal);
-    const json = responseJson(response, config.apiKey);
+    const json = stream && response.ok && /^data:/m.test(response.body)
+        ? { candidates: response.body.split(/\r?\n/).filter(line => line.startsWith("data:")).flatMap(line => {
+            const event = JSON.parse(line.slice(5));
+            if (event.error) throw bananaResponseError(response, event, config.apiKey);
+            return event.candidates || [];
+        }) }
+        : responseJson(response, config.apiKey);
     const block = json.promptFeedback?.blockReason ||
         json.candidates?.find(candidate => /^(?:SAFETY|IMAGE_SAFETY|PROHIBITED_CONTENT|RECITATION|BLOCKLIST)$/i.test(candidate.finishReason))?.finishReason;
     if (block && !geminiResults(json).length) {
@@ -258,10 +274,12 @@ async function runOpenAi(config, task, images) {
 export async function runBananaImage(config, task, imageOrImages) {
     const checked = resolveBananaRunConfig(config);
     const normalizedTask = { ...task, prompt: String(task.prompt || "").trim() };
-    if (!normalizedTask.prompt) throw new Error("请填写提示词");
+    if (bananaNeedsPrompt(checked.protocol, normalizedTask) && !normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
     const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
-    const background = normalizedTask.background;
+    const nativeTool = checked.protocol === GEMINI_IMAGES && isNanoBanana3(task.model) ? task.imageTool : null;
+    const background = nativeTool === "cutout" ? "transparent"
+        : nativeTool && nativeTool !== "generate" ? "auto" : normalizedTask.background;
     if (background && background !== "auto") {
         if (checked.protocol !== LIBTV && !imageBackgroundOptions(checked.protocol, task.model, task.backgrounds).includes(background)) {
             throw Object.assign(Error("当前模型或线路不支持所选背景模式"), { retryable: false });
@@ -282,12 +300,23 @@ export async function runBananaImage(config, task, imageOrImages) {
         if (background === "transparent") error.retryable = false;
         throw error;
     }
+    if (nativeTool === "svg" && !result.some(url => url.startsWith("data:image/svg+xml;base64,"))) {
+        throw Object.assign(Error("供应商未返回可编辑的 SVG 文件"), { retryable: false });
+    }
+    if (nativeTool === "layers" && (result.length < 3 || !result.every(url => url.startsWith("data:image/png;base64,")))) {
+        throw Object.assign(Error("供应商返回的独立 PNG 图层不足三张"), { retryable: false });
+    }
     return background === "transparent" ? verifyTransparentImages(result, task.signal) : result;
+}
+
+function bananaNeedsPrompt(protocol, task) {
+    return protocol !== GEMINI_IMAGES || !isNanoBanana3(task.model) ||
+        !task.imageTool || task.imageTool === "generate" || task.imageTool === "mask";
 }
 
 export async function runBananaImageUntilComplete(config, task, images, { onRetry, wait } = {}) {
     const checked = resolveBananaRunConfig(config);
-    if (!String(task.prompt || "").trim()) throw new Error("请填写提示词");
+    if (bananaNeedsPrompt(checked.protocol, task) && !String(task.prompt || "").trim()) throw new Error("请填写提示词");
     if (!task.model) throw new Error("请在账户管理中填写或选择模型");
     // A failed or interrupted reply does not establish that libtv rejected the submission.
     if (checked.protocol === LIBTV) return runBananaImage(checked, task, images);

@@ -227,6 +227,17 @@ body.wfa-dropdown-focus-active :is(
     border-radius: 8px;
 }
 
+.banana-mask-input {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    font-size: 12px;
+}
+
+.banana-mask-input input {
+    width: 100%;
+}
+
 .banana-background-control {
     display: flex;
     flex-wrap: wrap;

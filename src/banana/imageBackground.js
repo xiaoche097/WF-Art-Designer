@@ -1,5 +1,6 @@
 import { Jimp } from "jimp";
 import { hostFetch } from "../bridge/hostNetwork.js";
+import { isNanoBanana3 } from "./nanoBanana3.js";
 
 export const BACKGROUND_LABELS = Object.freeze({
     auto: "自动背景",
@@ -14,11 +15,12 @@ const gptImage = /^(?:gpt-image-(?:1(?:\.5|-mini)?|2(?:\.\d+-(?:sunburst|flare))
 
 export function imageBackgroundOptions(protocol, model, advertised) {
     const name = modelName(model);
-    if (protocol !== "openai" && protocol !== "libtv") return [];
+    const nativeBackground = protocol === "gemini" && isNanoBanana3(model);
+    if (!nativeBackground && protocol !== "openai" && protocol !== "libtv") return [];
     if (Array.isArray(advertised)) {
         return ["auto", ...["opaque", "transparent"].filter(mode => advertised.includes(mode))];
     }
-    if (protocol === "openai" && (gptImage.test(name) || seedream55.test(name) || seedream50.test(name))) {
+    if (nativeBackground || protocol === "openai" && (gptImage.test(name) || seedream55.test(name) || seedream50.test(name))) {
         return Object.keys(BACKGROUND_LABELS);
     }
     return [];
@@ -37,6 +39,30 @@ const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
 const isPng = bytes => bytes.length >= 26 && pngHeader.every((byte, i) => bytes[i] === byte);
 const decodeBase64 = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
 const finishedError = message => Object.assign(Error(message), { retryable: false });
+
+export async function validateBinaryMask(base, mask) {
+    let source, bitmap;
+    try {
+        const data = decodeBase64(mask.base64);
+        if (!isPng(data)) throw Error();
+        [source, { bitmap }] = await Promise.all([Jimp.fromBuffer(decodeBase64(base.base64).buffer), Jimp.fromBuffer(data.buffer)]);
+    } catch {
+        throw finishedError("无法读取底图或 PNG 蒙版");
+    }
+    if (bitmap.width !== source.bitmap.width || bitmap.height !== source.bitmap.height) {
+        throw finishedError(`蒙版需与底图同尺寸（${source.bitmap.width} × ${source.bitmap.height}）`);
+    }
+    let editable = false;
+    for (let i = 0; i < bitmap.data.length; i += 4) {
+        const [r, g, b, alpha] = bitmap.data.subarray(i, i + 4);
+        if (alpha !== 255 || (r !== 0 && r !== 255) || g !== r || b !== r) {
+            throw finishedError("蒙版只接受纯黑、纯白像素，且必须完全不透明");
+        }
+        if (source.bitmap.data[i + 3] !== 255) throw finishedError("蒙版编辑需要完全不透明的底图");
+        editable ||= r === 255;
+    }
+    if (!editable) throw finishedError("请在蒙版上用纯白标出至少一处编辑区域");
+}
 
 async function transparentPixels(png) {
     if (!isPng(png)) return false;

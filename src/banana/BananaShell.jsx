@@ -28,9 +28,10 @@ import {
 import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
-import { OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
+import { GEMINI_IMAGES, OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
 import { bananaCancelled, retryBananaOperation } from "./bananaRetry.js";
 import { readModelImageOptions, resolveModelImageSelection } from "./imageModelOptions.js";
+import { IMAGE_TOOL_LABELS, SEARCH_LABELS, THINKING_LABELS, isNanoBanana3, nanoBanana3ImageOptions, nanoBanana3Tool } from "./nanoBanana3.js";
 import { getLibraryCategory, libraryCatalog, libraryCategories } from "../prompt-library/catalog.js";
 import { imageModelKind } from "./imageModelFilter.js";
 import { CUSTOM, EMPTY_PROFILE, LIBTV_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
@@ -44,6 +45,7 @@ import "../comfy/ComfyShell.css";
 import "./BananaShell.css";
 
 const uxpStorage = require("uxp").storage;
+const uxpShell = require("uxp").shell;
 const uxpFs = uxpStorage.localFileSystem;
 const uxpFormats = uxpStorage.formats;
 const BANANA_PRESET_FOLDER = "banana_presets";
@@ -552,7 +554,7 @@ function BananaTopBar({ supplier, loading, onRefresh, isSettingsOpen, onToggleVi
     );
 }
 
-function BananaQueueCard({ runs, onDismiss, onRetryPlace }) {
+function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) {
     const [open, setOpen] = useState(true);
     return <div className={`wfa-card rh-queue-card ${open ? "" : "is-collapsed"}`}>
         <WorkspaceSectionHeader title={`任务队列${runs.length ? ` · ${runs.length}` : ""}`} open={open} onToggle={() => setOpen(value => !value)} />
@@ -572,7 +574,11 @@ function BananaQueueCard({ runs, onDismiss, onRetryPlace }) {
                     <TaskPreviewThumb src={run.pendingUploads?.main?.previewBase64} title="查看任务大图" />
                     <div className="rh-task-status-wrapper"><div className={`rh-task-status ${run.status === "success" ? "success" : run.status === "running" ? "running" : run.status === "cancelled" ? "warning" : "error"}`} /></div>
                     <div className="rh-task-info"><div className="rh-task-name">{name}</div><div className="rh-task-meta"><span className={`rh-task-platform-badge rh-task-platform-badge--${platform}`}>{platformLabel}</span><span className="rh-task-time">{time} 提交</span><span className="rh-task-duration">{duration}</span></div><div className="rh-task-progress">{formatRunStatus(run)}{batch && <span className="rh-task-stage" title={batch}>{batch}</span>}{run.stageText && <span className="rh-task-stage">{run.stageText}</span>}</div></div>
-                    <div className="rh-task-actions">{pending && <button type="button" className="rh-task-retry" onClick={() => onRetryPlace?.(run.platform || "banana", run.id)} title="贴回图片">↗</button>}<button type="button" className="rh-task-close" onClick={() => onDismiss?.(run.platform || "banana", run.id)} title={run.status === "running" && run.platform !== "comfy" && run.platform !== "runninghub" ? "取消生成和重试" : "关闭任务"}>×</button></div>
+                    <div className="rh-task-actions">
+                        {own && run.svgFiles?.length > 0 && <button type="button" className="rh-task-retry" onClick={() => onOpenResultFolder(run.placeToken)} title={run.svgFiles.join("\n")}>SVG</button>}
+                        {pending && <button type="button" className="rh-task-retry" onClick={() => onRetryPlace?.(run.platform || "banana", run.id)} title="贴回图片">↗</button>}
+                        <button type="button" className="rh-task-close" onClick={() => onDismiss?.(run.platform || "banana", run.id)} title={run.status === "running" && run.platform !== "comfy" && run.platform !== "runninghub" ? "取消生成和重试" : "关闭任务"}>×</button>
+                    </div>
                 </div>;
             })}
         </div></div>
@@ -690,6 +696,7 @@ function BananaHome({ state, actions, libraryUse }) {
     const modelOptions = Array.from(new Set([activeModel, ...state.models])).filter(Boolean);
     const defaultImageValue = activeModel ? "模型默认" : "请先选择模型";
     const { size, aspectRatio, sizes, ratios, autoSize = true, autoRatio = true } = state.imageSelection;
+    const { nano3, imageTool } = state;
     useEffect(() => {
         if (!paramsOpen) return undefined;
         const onMouseDown = (event) => {
@@ -774,24 +781,34 @@ function BananaHome({ state, actions, libraryUse }) {
                 <CustomSelect label="供应商" value={state.provider} displayValue={state.supplierName} options={state.providerOptions} getItemLabel={(item) => state.providerNames[item]} onChange={actions.setProvider} dropdownPlacement="down" useDropdownPortal />
                 <CustomSelect label="模型" value={activeModel} displayValue={state.modelNames[activeModel] || activeModel || (modelOptions.length ? "请选择模型" : "请刷新模型")}
                     options={modelOptions} getItemLabel={id => state.modelNames[id] || id} onChange={actions.setModel} dropdownPlacement="down" useDropdownPortal />
-                <CustomSelect label="分辨率" value={size} displayValue={size || (sizes.length ? "自动" : defaultImageValue)}
+                {nano3 && <CustomSelect label="图片工具" value={imageTool} displayValue={IMAGE_TOOL_LABELS[imageTool]}
+                    options={Object.keys(IMAGE_TOOL_LABELS)} getItemLabel={id => IMAGE_TOOL_LABELS[id]}
+                    onChange={value => actions.setToolOption("imageTool", value)} dropdownPlacement="down" useDropdownPortal />}
+                {(!nano3 || sizes.length > 0) && <CustomSelect label="分辨率" value={size} displayValue={size || (sizes.length ? "自动" : defaultImageValue)}
                     options={autoSize ? ["", ...sizes] : sizes}
                     getItemLabel={(value) => value || "自动"} onChange={(value) => actions.setImageOption("size", value)}
-                    disabled={!sizes.length} dropdownPlacement="down" useDropdownPortal />
-                <CustomSelect label="比例" value={aspectRatio} displayValue={aspectRatio || (ratios.length ? "自动" : defaultImageValue)}
+                    disabled={!sizes.length} dropdownPlacement="down" useDropdownPortal />}
+                {(!nano3 || ratios.length > 0) && <CustomSelect label="比例" value={aspectRatio} displayValue={aspectRatio || (ratios.length ? "自动" : defaultImageValue)}
                     options={autoRatio ? ["", ...ratios] : ratios}
                     getItemLabel={(value) => value || "自动"} onChange={(value) => actions.setImageOption("aspectRatio", value)}
-                    disabled={!ratios.length} dropdownPlacement="down" useDropdownPortal />
-                <div className="banana-background-control" role="group" aria-label="背景">
+                    disabled={!ratios.length} dropdownPlacement="down" useDropdownPortal />}
+                {nano3 && imageTool === "mask" && <small className="banana-background-help">输出沿用底图尺寸。请在捕获图像处选取同尺寸黑白 PNG 蒙版。</small>}
+                {nano3 && imageTool !== "upscale" && <CustomSelect label="思考强度" value={state.thinkingLevel} displayValue={THINKING_LABELS[state.thinkingLevel]}
+                    options={Object.keys(THINKING_LABELS)} getItemLabel={id => THINKING_LABELS[id]}
+                    onChange={value => actions.setToolOption("thinkingLevel", value)} dropdownPlacement="down" useDropdownPortal />}
+                {state.searchEnabled && <CustomSelect label="Google 搜索" value={state.googleSearch} displayValue={SEARCH_LABELS[state.googleSearch]}
+                    options={Object.keys(SEARCH_LABELS)} getItemLabel={id => SEARCH_LABELS[id]}
+                    onChange={value => actions.setToolOption("googleSearch", value)} dropdownPlacement="down" useDropdownPortal />}
+                {(!nano3 || imageTool === "generate") && <div className="banana-background-control" role="group" aria-label="背景">
                     <span>背景</span>
                     {state.backgroundOptions.length > 1 ? state.backgroundOptions.map(mode => <button type="button" key={mode}
                         aria-pressed={state.background === mode} onClick={() => actions.setBackground(mode)}>
                         {BACKGROUND_LABELS[mode]}
                     </button>) : <small>{activeModel ? "当前模型或线路不支持" : "请选择支持的模型"}</small>}
-                </div>
+                </div>}
                 {state.background === "transparent" && state.transparentInputNeedsAlpha &&
                     <p className="banana-background-help">Seedream 5.0 透明模式需要一张带透明区域的 PNG，请隐藏底图后捕获。</p>}
-                <Stepper label="并发" value={state.concurrency} min={1} max={8} onChange={actions.setConcurrency} />
+                <Stepper label={nano3 ? "生成数量" : "并发"} value={state.concurrency} min={1} max={nano3 ? 4 : 8} onChange={actions.setConcurrency} />
                 <Stepper label="超时" value={state.timeoutSec} min={60} max={1800} onChange={actions.setTimeoutSec} suffix="s" />
             </div>
         </div>
@@ -871,6 +888,7 @@ function BananaHome({ state, actions, libraryUse }) {
                 </button>
             </WorkspaceSectionHeader>
             <div className={`card-content ${captureOpen ? "" : "collapsed"}`}>
+                {nano3 && imageTool === "generate" && <p className="banana-background-help">有捕获图像时编辑图片，清空图像后可纯文字生图。</p>}
                 {state.multiImageMode ? (
                     <BananaMultiCapture
                         pendingUpload={state.pendingUpload} multiUploads={state.multiUploads}
@@ -880,6 +898,10 @@ function BananaHome({ state, actions, libraryUse }) {
                 ) : (
                     <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing} onCapture={actions.capture} onClear={actions.clearCapture} />
                 )}
+                {nano3 && imageTool === "mask" && <label className="banana-mask-input">
+                    <span>黑白 PNG 蒙版（白色为编辑区域）</span>
+                    <input aria-label="黑白 PNG 蒙版" type="file" accept="image/png,.png" onChange={event => actions.setMaskFile(event.target.files?.[0] || null)} />
+                </label>}
             </div>
         </div>
         <div className={`wfa-card banana-prompt-card ${promptOpen ? "" : "is-collapsed"}`}>
@@ -947,9 +969,9 @@ function BananaHome({ state, actions, libraryUse }) {
                     document.body
                 )
                 : null}
-            <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} placeholder="描述想要生成或修改的图像效果..." /></div>
+            <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} disabled={imageTool === "upscale"} placeholder={imageTool === "upscale" ? "直接超分使用捕获的主图" : "描述想要生成或修改的图像效果..."} /></div>
         </div>
-        <BananaQueueCard runs={state.queueRuns} onDismiss={actions.dismiss} onRetryPlace={actions.retryPlace} />
+        <BananaQueueCard runs={state.queueRuns} onDismiss={actions.dismiss} onRetryPlace={actions.retryPlace} onOpenResultFolder={actions.openResultFolder} />
     </div>;
 }
 
@@ -973,7 +995,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const modelResult = cached?.baseUrl === profile.baseUrl && cached?.protocol === profile.protocol && cached?.apiKey === profile.apiKey ? cached : null;
     const models = modelResult?.models || [];
     const optionsByModel = modelResult?.byModel;
-    const modelNames = modelResult?.modelNames || {};
+    const modelNames = { ...(isNanoBanana3(profile.model) ? { [profile.model]: "Nano Banana 3" } : {}), ...modelResult?.modelNames };
     const refreshing = modelResult?.pending === true;
     const modelRequestSequence = useRef(0);
     const patchProfile = (patch) => {
@@ -999,11 +1021,27 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         (profile.protocol !== OPENAI_IMAGES && profile.protocol !== LIBTV && previousSize ? { size: previousSize } : null);
     const modelImageOptions = optionsByModel?.[modelId] ?? readModelImageOptions(null, modelId, profile.protocol);
     const { openAiSizeMode } = modelImageOptions;
-    const imageSelection = resolveModelImageSelection(modelImageOptions, imageChoice, profile.protocol);
+    const nano3 = profile.protocol === GEMINI_IMAGES && isNanoBanana3(modelId);
+    const imageTool = nano3 && Object.hasOwn(IMAGE_TOOL_LABELS, imageChoice?.imageTool) ? imageChoice.imageTool : "generate";
+    const tool = nanoBanana3Tool(imageTool);
+    const searchEnabled = profile.protocol === GEMINI_IMAGES && (nano3 && imageTool === "generate" ||
+        /^(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-image)(?:-preview)?$/i.test(modelId.split("/").at(-1)));
+    const thinkingLevel = Object.hasOwn(THINKING_LABELS, imageChoice?.thinkingLevel) ? imageChoice.thinkingLevel : "MEDIUM";
+    const googleSearch = searchEnabled && Object.hasOwn(SEARCH_LABELS, imageChoice?.googleSearch) ? imageChoice.googleSearch : "off";
+    const baseSelection = resolveModelImageSelection(modelImageOptions, imageChoice, profile.protocol);
+    const imageSelection = nano3 && imageTool !== "generate"
+        ? resolveModelImageSelection(nanoBanana3ImageOptions(modelImageOptions, imageTool), imageChoice?.toolSizes?.[imageTool], profile.protocol)
+        : baseSelection;
     const backgroundOptions = modelId ? imageBackgroundOptions(profile.protocol, modelId, modelImageOptions.backgrounds) : [];
     const background = backgroundOptions.includes(imageChoice?.background) ? imageChoice.background : "auto";
     const transparentInputNeedsAlpha = seedreamNeedsAlphaInput(modelId);
     const captureFormat = background === "transparent" && transparentInputNeedsAlpha ? "png" : sharedSettings.uploadImageFormat;
+    const [maskFile, setMaskFile] = useState(null);
+    useEffect(() => { setMaskFile(null); }, [imageTool, modelId, provider]);
+    const setToolOption = (key, value) => patchProfile(current => ({
+        ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
+            [modelId]: { ...current.imageOptionsByModel?.[modelId], [key]: value } },
+    }));
     const setBackground = (value) => {
         if (!backgroundOptions.includes(value)) return;
         patchProfile(current => ({
@@ -1016,23 +1054,31 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     };
     const setImageOption = (key, value) => {
         if (!modelId) return;
+        if (nano3 && imageTool !== "generate") {
+            setToolOption("toolSizes", { ...imageChoice?.toolSizes, [imageTool]: {
+                size: imageSelection.size, aspectRatio: imageSelection.aspectRatio, [key]: value,
+            } });
+            return;
+        }
         const choice = profile.protocol === OPENAI_IMAGES && !openAiSizeMode
             ? { [key]: value }
             : { size: imageSelection.size, aspectRatio: imageSelection.aspectRatio, [key]: value };
         patchProfile(current => ({ ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
-            [modelId]: { background: current.imageOptionsByModel?.[modelId]?.background, ...choice } } }));
+            [modelId]: { ...current.imageOptionsByModel?.[modelId],
+                ...(profile.protocol === OPENAI_IMAGES && !openAiSizeMode ? { size: undefined, aspectRatio: undefined } : {}),
+                ...choice } } }));
     };
     const [concurrency, setConcurrency] = usePersistedState("banana_concurrency", 1);
     const [timeoutSec, setTimeoutSec] = usePersistedState("banana_timeout_sec", 600);
     const libtvOptions = profile.protocol === LIBTV ? optionsByModel?.[modelId] : undefined;
     const imageRequest = useMemo(() => ({
         model: modelId,
-        size: imageSelection.size,
-        aspectRatio: imageSelection.aspectRatio,
+        size: baseSelection.size,
+        aspectRatio: baseSelection.aspectRatio,
         openAiSizeMode,
         libtvOptions,
         timeoutMs: Math.max(60, Number(timeoutSec) || 600) * 1000,
-    }), [modelId, imageSelection.size, imageSelection.aspectRatio, openAiSizeMode, libtvOptions, timeoutSec]);
+    }), [modelId, baseSelection.size, baseSelection.aspectRatio, openAiSizeMode, libtvOptions, timeoutSec]);
     useLayoutEffect(() => {
         if (!imageRequestRef) return;
         imageRequestRef.current = { config: profile, task: imageRequest };
@@ -1214,7 +1260,8 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
 
     const run = useCallback(async () => {
         const model = modelId;
-        if (!prompt.trim()) return pushStatus("请填写提示词", 3500);
+        if ((!nano3 || imageTool === "generate" || imageTool === "mask") && !prompt.trim()) return pushStatus("请填写提示词", 3500);
+        if (imageTool === "mask" && !maskFile) return pushStatus("请先选取黑白 PNG 蒙版", 3500);
         if (!model) return pushStatus("请先填写或选择图像模型", 3500);
         let runConfig;
         try { runConfig = resolveBananaRunConfig(config); }
@@ -1234,7 +1281,8 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         submitBusyRef.current = submitLock;
         setSubmitting(true);
         let image = pendingUpload;
-        if (!image?.base64 && !image?.uploadSessionId) {
+        const requireCapture = !nano3 || tool.input;
+        if (requireCapture && !image?.base64 && !image?.uploadSessionId) {
             const okay = await confirmCaptureSelection({ mode: "canvas", clearCapture, requireSelection: true });
             if (!okay) {
                 releaseSubmitLock();
@@ -1254,13 +1302,24 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
                 return pushStatus("图像捕获失败", 4000);
             }
             releaseUploadRecord(pendingUpload);
-            setPendingUpload(image);
+            if (image !== pendingUpload) setPendingUpload(image || null);
         }
-        let imageEntries = bananaImageEntries(image, multiUploads, multiImageMode);
+        const useReferences = multiImageMode && (!nano3 || imageTool === "generate" || imageTool === "mask" || imageTool === "svg");
+        let imageEntries = bananaImageEntries(image, multiUploads, useReferences);
+        let mask;
         try {
+            if (imageTool === "mask") {
+                const dataUrl = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result);
+                    reader.onerror = () => reject(Error("无法读取蒙版文件"));
+                    reader.readAsDataURL(maskFile);
+                });
+                mask = { mimeType: "image/png", base64: stripBase64FromDataUrl(dataUrl) };
+            }
             imageEntries = await Promise.all(imageEntries.map(async (entry) => ({ ...entry, record: await materializeUploadRecord(entry.record) })));
             image = imageEntries.find((entry) => entry.key === BANANA_MAIN_IMAGE_SLOT)?.record;
-            setPendingUpload(image);
+            if (image !== pendingUpload) setPendingUpload(image || null);
             if (multiImageMode) {
                 setMultiUploads((current) => {
                     const next = { ...(current || {}) };
@@ -1274,17 +1333,19 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             releaseSubmitLock();
             return pushStatus(`图像编码失败：${error?.message || error}`, 5000);
         }
-        if (!image?.base64) {
+        if (requireCapture && !image?.base64) {
             releaseSubmitLock();
             return pushStatus("图像编码失败", 4000);
         }
         const requestImages = imageEntries.map((entry) => entry.record).filter((item) => item?.base64);
         const runId = `banana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const total = Math.max(1, Math.min(8, Number(concurrency) || 1));
+        const total = Math.max(1, Math.min(nano3 ? 4 : 8, Number(concurrency) || 1));
         const placeContext = normalizePlaceContext({ docId: image?.docId, bounds: image?.bounds }) || await recordPlaceContext();
-        const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, multiImageMode);
-        const task = { ...imageRequest, prompt: promptSnapshot, background, backgrounds: modelImageOptions.backgrounds };
-        setPromptHistory((items) => addPromptHistoryItem(items, prompt));
+        const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, useReferences);
+        const task = { ...imageRequest, prompt: promptSnapshot, background, backgrounds: modelImageOptions.backgrounds,
+            modelImageOptions, size: imageSelection.size, aspectRatio: imageSelection.aspectRatio,
+            imageTool, mask, googleSearch, thinkingLevel };
+        if (prompt.trim() && imageTool !== "upscale") setPromptHistory((items) => addPromptHistoryItem(items, prompt));
         const controller = new AbortController();
         const { signal } = controller;
         runControllers.current.set(runId, controller);
@@ -1357,17 +1418,19 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             releaseSubmitLock();
             const results = await Promise.all(requests);
             if (signal.aborted) throw bananaCancelled();
-            const saved = results.flatMap(item => item.files);
-            if (!saved.length) throw results.find((item) => item.error)?.error || new Error("没有成功返回图片");
+            const outputs = results.flatMap(item => item.files);
+            if (!outputs.length) throw results.find((item) => item.error)?.error || new Error("没有成功返回图片");
+            const svgFiles = outputs.filter(file => file.endsWith(".svg"));
+            const saved = outputs.filter(file => !file.endsWith(".svg"));
             const autoReturn = readAutoReturnEnabled();
             const concurrentGroupOn = readConcurrentReturnGroupEnabled();
-            let placePatch = { placeStatus: autoReturn ? "placed" : "pending", placeSavedFileNames: saved, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: "织影生成", placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
-            if (autoReturn) {
+            let placePatch = { placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: "织影生成", placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
+            if (autoReturn && saved.length) {
                 updateRun(runId, { stageText: "统一回传到 PS", progress: 95 });
                 try { await enqueueAutoPlace(saved, "织影生成", placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { group: total > 1 ? concurrentGroupOn : true }); }
                 catch (error) { placePatch = { ...placePatch, placeStatus: error?.canRetry ? "pending" : "failed", placeError: error?.reason || error?.message || String(error) }; }
             }
-            updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: saved.length, batchImageTotal: Math.max(total, saved.length), stageText: failed ? `完成 ${complete}/${total}，部分失败` : "已完成", completedAt: Date.now(), ...placePatch });
+            updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText: failed ? `完成 ${complete}/${total}，部分失败` : "已完成", completedAt: Date.now(), ...placePatch });
             setStatusText(failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
             playSound({ fileName: readSuccessSoundFile(sharedSettings.successSoundFile) });
 
@@ -1380,7 +1443,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             runControllers.current.delete(runId);
             releaseSubmitLock();
         }
-    }, [background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, imageRequest, modelId, modelImageOptions.backgrounds, multiImageMode, multiUploads, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, updateRun]);
+    }, [background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, googleSearch, imageRequest, imageSelection.size, imageSelection.aspectRatio, imageTool, maskFile, modelId, modelImageOptions, multiImageMode, multiUploads, nano3, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, thinkingLevel, tool, updateRun]);
 
     const dismiss = useCallback((id) => {
         runControllers.current.get(id)?.abort();
@@ -1402,9 +1465,17 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const retryQueue = useCallback((platform, id) => onRetrySharedPlace ? onRetrySharedPlace(platform, id) : retryPlace(id), [onRetrySharedPlace, retryPlace]);
     let endpointLabel = "未配置";
     try { endpointLabel = new URL(profile.baseUrl).host; } catch {}
+    const openResultFolder = async token => {
+        try {
+            const folder = await uxpFs.getEntryForPersistentToken(token);
+            if (!folder?.nativePath) throw Error("无法访问结果目录");
+            await uxpShell.openPath(folder.nativePath);
+        } catch (error) { pushStatus(error.message, 4000); }
+    };
     const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
-    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, dismiss: dismissQueue, retryPlace: retryQueue };
+        nano3, imageTool, thinkingLevel, googleSearch, searchEnabled,
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
+    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />

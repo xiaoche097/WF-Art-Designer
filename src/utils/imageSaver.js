@@ -395,7 +395,7 @@ function readDataUrlImage(dataUrl) {
     const match = String(dataUrl || "").match(/^data:image\/([^;,]+);base64,(.*)$/s);
     if (!match) throw new Error("无效的图片 data URL");
     const bytes = bytesFromBase64(match[2]);
-    return { buffer: bytes.buffer, ext: imageExtFromMimeOrPath(match[1]) };
+    return { buffer: bytes.buffer, ext: match[1].toLowerCase() === "svg+xml" ? "svg" : imageExtFromMimeOrPath(match[1]) };
 }
 
 async function fetchImageBytesViaHost(imageUrl, fallbackExt) {
