@@ -15,7 +15,7 @@ const gptImage = /^(?:gpt-image-(?:1(?:\.5|-mini)?|2(?:\.\d+-(?:sunburst|flare))
 
 export function imageBackgroundOptions(protocol, model, advertised) {
     const name = modelName(model);
-    const nativeBackground = protocol === "gemini" && isNanoBanana3(model);
+    const nativeBackground = (protocol === "gemini" || protocol === "openai") && isNanoBanana3(model);
     if (!nativeBackground && protocol !== "openai" && protocol !== "libtv") return [];
     if (Array.isArray(advertised)) {
         return ["auto", ...["opaque", "transparent"].filter(mode => advertised.includes(mode))];

@@ -799,6 +799,7 @@ function BananaHome({ state, actions, libraryUse }) {
                 {state.searchEnabled && <CustomSelect label="Google 搜索" value={state.googleSearch} displayValue={SEARCH_LABELS[state.googleSearch]}
                     options={Object.keys(SEARCH_LABELS)} getItemLabel={id => SEARCH_LABELS[id]}
                     onChange={value => actions.setToolOption("googleSearch", value)} dropdownPlacement="down" useDropdownPortal />}
+                {state.nano3Companion && <small className="banana-background-help">图片工具和 Google 搜索需要当前供应商开放 Gemini 图片接口。</small>}
                 {(!nano3 || imageTool === "generate") && <div className="banana-background-control" role="group" aria-label="背景">
                     <span>背景</span>
                     {state.backgroundOptions.length > 1 ? state.backgroundOptions.map(mode => <button type="button" key={mode}
@@ -1021,11 +1022,11 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         (profile.protocol !== OPENAI_IMAGES && profile.protocol !== LIBTV && previousSize ? { size: previousSize } : null);
     const modelImageOptions = optionsByModel?.[modelId] ?? readModelImageOptions(null, modelId, profile.protocol);
     const { openAiSizeMode } = modelImageOptions;
-    const nano3 = profile.protocol === GEMINI_IMAGES && isNanoBanana3(modelId);
+    const nano3 = profile.protocol !== LIBTV && isNanoBanana3(modelId);
     const imageTool = nano3 && Object.hasOwn(IMAGE_TOOL_LABELS, imageChoice?.imageTool) ? imageChoice.imageTool : "generate";
     const tool = nanoBanana3Tool(imageTool);
-    const searchEnabled = profile.protocol === GEMINI_IMAGES && (nano3 && imageTool === "generate" ||
-        /^(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-image)(?:-preview)?$/i.test(modelId.split("/").at(-1)));
+    const searchEnabled = nano3 && imageTool === "generate" || profile.protocol === GEMINI_IMAGES &&
+        /^(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-image)(?:-preview)?$/i.test(modelId.split("/").at(-1));
     const thinkingLevel = Object.hasOwn(THINKING_LABELS, imageChoice?.thinkingLevel) ? imageChoice.thinkingLevel : "MEDIUM";
     const googleSearch = searchEnabled && Object.hasOwn(SEARCH_LABELS, imageChoice?.googleSearch) ? imageChoice.googleSearch : "off";
     const baseSelection = resolveModelImageSelection(modelImageOptions, imageChoice, profile.protocol);
@@ -1473,7 +1474,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         } catch (error) { pushStatus(error.message, 4000); }
     };
     const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
-        nano3, imageTool, thinkingLevel, googleSearch, searchEnabled,
+        nano3, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
         background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
     const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>

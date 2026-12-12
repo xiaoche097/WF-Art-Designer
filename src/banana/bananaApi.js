@@ -9,6 +9,21 @@ import { geminiSearchTools, isNanoBanana3, nanoBanana3Payload } from "./nanoBana
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
 
+function needsNanoBanana3NativeApi(task) {
+    return isNanoBanana3(task.model) && (
+        task.imageTool && task.imageTool !== "generate" ||
+        task.googleSearch === "web" || task.googleSearch === "images" ||
+        task.thinkingLevel && task.thinkingLevel !== "MEDIUM" ||
+        task.background && task.background !== "auto"
+    );
+}
+
+function geminiCompanionConfig(config) {
+    const baseUrl = new URL(config.baseUrl);
+    baseUrl.pathname = baseUrl.pathname.replace(/\/v\d+(?:(?:beta|alpha)\d*)?$/i, "/v1beta");
+    return { ...config, baseUrl: baseUrl.href, protocol: GEMINI_IMAGES };
+}
+
 export function resolveBananaRunConfig(config) {
     let url;
     try {
@@ -204,7 +219,7 @@ async function collectBananaImages(json, readImages, config, task, httpStatus) {
     }
 }
 
-async function runGemini(config, task, images) {
+async function runGemini(config, task, images, companion = false) {
     const parts = [
         { text: task.prompt },
         ...images.map((image) => ({ inlineData: { mimeType: image.mimeType || "image/png", data: image.base64 } })),
@@ -223,14 +238,19 @@ async function runGemini(config, task, images) {
     const stream = nano3 && body.generationConfig.imageConfig?.imageSize === "8K" &&
         new URL(config.baseUrl).hostname === "generativelanguage.googleapis.com";
     const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
-    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:${method}`, {
+    const model = companion ? task.model.replace(/^zhiying\//i, "") : task.model;
+    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(model)}:${method}`, {
         method: "POST",
         headers: headers(config),
         body: JSON.stringify(body),
         timeoutMs: task.timeoutMs,
         hostTimeoutBufferMs: 0,
         signal: task.signal,
+        ...(companion ? { redirect: "error" } : {}),
     }), task.signal);
+    if (companion && [404, 405, 501].includes(response.status)) {
+        throw Object.assign(Error("当前供应商未开放此模型的 Gemini 图片接口，请在账户管理中配置支持该功能的 Gemini 线路"), { retryable: false });
+    }
     const json = stream && response.ok && /^data:/m.test(response.body)
         ? { candidates: response.body.split(/\r?\n/).filter(line => line.startsWith("data:")).flatMap(line => {
             const event = JSON.parse(line.slice(5));
@@ -277,11 +297,12 @@ export async function runBananaImage(config, task, imageOrImages) {
     if (bananaNeedsPrompt(checked.protocol, normalizedTask) && !normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
     const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
-    const nativeTool = checked.protocol === GEMINI_IMAGES && isNanoBanana3(task.model) ? task.imageTool : null;
+    const companion = checked.protocol === OPENAI_IMAGES && needsNanoBanana3NativeApi(task);
+    const nativeTool = (checked.protocol === GEMINI_IMAGES || companion) && isNanoBanana3(task.model) ? task.imageTool : null;
     const background = nativeTool === "cutout" ? "transparent"
         : nativeTool && nativeTool !== "generate" ? "auto" : normalizedTask.background;
     if (background && background !== "auto") {
-        if (checked.protocol !== LIBTV && !imageBackgroundOptions(checked.protocol, task.model, task.backgrounds).includes(background)) {
+        if (checked.protocol !== LIBTV && nativeTool !== "cutout" && !imageBackgroundOptions(checked.protocol, task.model, task.backgrounds).includes(background)) {
             throw Object.assign(Error("当前模型或线路不支持所选背景模式"), { retryable: false });
         }
         await validateSeedreamBackgroundInput(task.model, background, images);
@@ -292,12 +313,13 @@ export async function runBananaImage(config, task, imageOrImages) {
         try { result = await runLibTvImage(checked, normalizedTask, images); }
         catch (error) { error.retryable = false; throw error; }
     } else {
-        result = checked.protocol === OPENAI_IMAGES ? await runOpenAi(checked, normalizedTask, images)
+        result = companion ? await runGemini(geminiCompanionConfig(checked), normalizedTask, images, true)
+            : checked.protocol === OPENAI_IMAGES ? await runOpenAi(checked, normalizedTask, images)
             : await runGemini(checked, normalizedTask, images);
     }
     if (!result.length) {
         const error = new Error("供应商未返回图片，请确认使用支持图片输出的模型");
-        if (background === "transparent") error.retryable = false;
+        if (background === "transparent" || companion) error.retryable = false;
         throw error;
     }
     if (nativeTool === "svg" && !result.some(url => url.startsWith("data:image/svg+xml;base64,"))) {
@@ -310,7 +332,7 @@ export async function runBananaImage(config, task, imageOrImages) {
 }
 
 function bananaNeedsPrompt(protocol, task) {
-    return protocol !== GEMINI_IMAGES || !isNanoBanana3(task.model) ||
+    return protocol === LIBTV || !isNanoBanana3(task.model) ||
         !task.imageTool || task.imageTool === "generate" || task.imageTool === "mask";
 }
 

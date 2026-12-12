@@ -44,6 +44,35 @@ test("Nano Banana 3 sends search for both generation and editing and reads strea
     assert.ok(requests[1].body.contents[0].parts.some(part => part.inlineData));
 });
 
+test("OpenAI-configured Nano Banana 3 keeps basic generation and routes advanced features to the same provider", async t => {
+    const requests = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        requests.push({ url: String(url), body: JSON.parse(options.body), redirect: options.redirect });
+        if (requests.length === 4) return new Response("Not Found", { status: 404 });
+        return new Response(JSON.stringify(String(url).endsWith("/images/generations")
+            ? { data: [{ b64_json: "AQID" }] }
+            : { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "AQID" } }] } }] }));
+    });
+    const config = { baseUrl: "https://provider.example/gateway/v1", apiKey: "test-key", protocol: "openai" };
+    const task = { model: "gemini-nano-banana-3", imageTool: "generate", prompt: "A picture",
+        openAiSizeMode: "ratio-and-resolution", aspectRatio: "1:8", size: "4K", thinkingLevel: "MEDIUM" };
+    await runBananaImage(config, task);
+    assert.equal(requests[0].url, "https://provider.example/gateway/v1/images/generations");
+    assert.equal(requests[0].body.size, "1:8");
+    const image = { base64: "AQID", mimeType: "image/png" };
+    await runBananaImage(config, { ...task, googleSearch: "images" }, image);
+    assert.equal(requests[1].url, "https://provider.example/gateway/v1beta/models/gemini-nano-banana-3:generateContent");
+    assert.equal(requests[1].redirect, "error");
+    assert.deepEqual(requests[1].body.tools[0].googleSearch.searchTypes, { webSearch: {}, imageSearch: {} });
+    assert.ok(requests[1].body.contents[0].parts[0].inlineData);
+    await runBananaImage(config, { ...task, imageTool: "upscale", prompt: "", size: "8K" }, image);
+    assert.deepEqual(requests[2].body.generationConfig.imageConfig, { imageSize: "8K", task: "UPSCALE" });
+    assert.equal(requests[2].body.contents[0].parts.length, 1);
+    await assert.rejects(runBananaImage(config, { ...task, googleSearch: "web" }),
+        error => error.retryable === false && /未开放.*Gemini/.test(error.message));
+    assert.equal(requests.length, 4);
+});
+
 test("advertised options override the model catalog and stale selections are removed", () => {
     const options = readModelImageOptions({ capabilities: { image: {
         supported_resolutions: ["2k", "2K", "invalid"], supported_aspect_ratios: [" 4:5 ", "4:5", "0:1"],
