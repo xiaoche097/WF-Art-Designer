@@ -1,4 +1,7 @@
+import { nanoPrompts } from "./nanoPrompts.js";
+
 export const libraryCategories = {
+    nano: [...new Set(nanoPrompts.map(item => item.category))].map(label => [label, label]).concat([["personal", "我的收藏"]]),
     prompt: [["product", "商品图"], ["outfit", "服装换装"], ["print", "印花迁移"], ["replica", "场景复刻"], ["edit", "局部精修"], ["personal", "我的收藏"], ["preset", "织影预设"]],
     style: [["lighting", "光线与色调"], ["finish", "构图与质感"], ["replica", "风格复刻"], ["personal", "我的收藏"]],
 };
@@ -15,6 +18,7 @@ export function getLibraryCategory(item) {
 }
 
 export const libraryCatalog = {
+    nano: nanoPrompts,
     prompt: [
         { id: "sku-white", name: "电商白底主图", tag: "商品摄影", text: "制作一张正视或三分之四视角的电商主图。以参考产品为准，保持外形、比例、材质、颜色、标识和包装文字。纯白背景，柔和接触阴影，四周留白均匀，清晰展示产品边缘。画面仅包含产品及原有配件。" },
         { id: "sku-color", name: "SKU 换色", tag: "局部编辑", text: "仅将指定商品区域改为目标色。保留原图的轮廓、纹理、明暗、反光、缝线和标识。以参考图中的色相与饱和度为准，背景、皮肤及其他商品不作调整。" },

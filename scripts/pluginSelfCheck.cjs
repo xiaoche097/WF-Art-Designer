@@ -64,6 +64,7 @@ const BANANA_FEATURE_FILES = new Set([
     "src/creative/stripe/pattern.test.mjs",
     "src/forge/ForgeShell.jsx",
     "src/hooks/usePersistedState.js",
+    "src/prompt-library/PromptLibrary.jsx",
     "src/retouch/ClothFinishing.jsx",
     "src/runninghub/ui/RhWorkPanel.jsx",
     "src/runninghub/ui/RunninghubShell.jsx",

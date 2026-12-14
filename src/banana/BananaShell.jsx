@@ -4,6 +4,7 @@ import { WorkspaceSectionHeader } from "../components/shared/WorkspaceSectionHea
 import { createPortal } from "react-dom";
 import { core, app } from "photoshop";
 import { usePersistedState } from "../hooks/usePersistedState.js";
+import { TextAssistant, TextChannelSettings, useTextChannel } from "./TextChannel.jsx";
 import { isInWebView, photoshop, wfArtAssistantPeekUploadSessionRawBase64, wfArtAssistantReleaseUploadSession } from "../bridge/uxpBridge.js";
 import { captureAll, computeRhPlaceContextBoundsSync } from "../components/ImageUpload/captureUtils.js";
 import { useSquareSelectionWarning } from "../components/ImageUpload/SquareSelectionWarning.jsx";
@@ -510,7 +511,7 @@ function bananaPromptMenuStyle(anchor) {
     const openUp = below < 170 && above > below;
     const style = {
         position: "fixed",
-        right: Math.max(margin, window.innerWidth - rect.right),
+        right: Math.max(margin, Math.min(window.innerWidth - rect.right, window.innerWidth - width - margin)),
         width: Math.min(width, window.innerWidth - margin * 2),
         maxHeight: Math.max(150, Math.min(310, openUp ? above : below)),
         zIndex: BANANA_PROMPT_MENU_Z_INDEX,
@@ -643,6 +644,25 @@ function BananaPromptPresetMenu({ presets, personalLibrary, pinned, onPin, prese
     );
 }
 
+const cutoutPrompts = libraryCatalog.nano.filter(item => item.category === "透明抠图");
+
+function BananaCutoutMenu({ onSelect }) {
+    const [query, setQuery] = useState("");
+    const items = cutoutPrompts.filter(item => item.name.includes(query.trim()) || item.template.target?.includes(query.trim()));
+    return <div className="banana-prompt-preset-menu banana-prompt-search-menu"
+        onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+        <div className="banana-prompt-preset-fields">
+            <input className="banana-prompt-preset-search" type="search" value={query}
+                placeholder="搜索抠图主体" aria-label="搜索抠图主体" onChange={event => setQuery(event.target.value)} />
+        </div>
+        <div className="banana-prompt-preset-list banana-cutout-list" role="group" aria-label="抠图提示词">
+            {items.map(item => <button key={item.id} type="button" className="banana-prompt-preset-select"
+                title={item.text} onClick={() => onSelect(item.text)}>{item.name}</button>)}
+            {!items.length && <div className="banana-prompt-preset-empty" role="status">没有匹配的抠图主体</div>}
+        </div>
+    </div>;
+}
+
 function BananaPromptHistoryMenu({ history, onSelect }) {
     const items = normalizePromptHistory(history);
     return (
@@ -662,7 +682,7 @@ function BananaPromptHistoryMenu({ history, onSelect }) {
     );
 }
 
-function BananaHome({ state, actions, libraryUse }) {
+function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
     const [paramsOpen, setParamsOpen] = useState(false);
     const [paramMenuStyle, setParamMenuStyle] = useState(null);
     const [captureOpen, setCaptureOpen] = useState(true);
@@ -679,7 +699,9 @@ function BananaHome({ state, actions, libraryUse }) {
         });
         return () => cancelAnimationFrame(frame);
     }, [libraryUse]);
-    const [promptPresetOpen, setPromptPresetOpen] = useState(false);
+    const [promptMenu, setPromptMenu] = useState(null);
+    const promptPresetOpen = promptMenu !== null;
+    const cutoutOpen = promptMenu === "cutout";
     const [promptHistoryOpen, setPromptHistoryOpen] = useState(false);
     const [promptPresetMenuStyle, setPromptPresetMenuStyle] = useState(null);
     const [promptHistoryMenuStyle, setPromptHistoryMenuStyle] = useState(null);
@@ -689,6 +711,7 @@ function BananaHome({ state, actions, libraryUse }) {
     const paramsRef = useRef(null);
     const paramsMenuRef = useRef(null);
     const promptPresetBtnRef = useRef(null);
+    const cutoutBtnRef = useRef(null);
     const promptPresetMenuRef = useRef(null);
     const promptHistoryBtnRef = useRef(null);
     const promptHistoryMenuRef = useRef(null);
@@ -713,11 +736,11 @@ function BananaHome({ state, actions, libraryUse }) {
         if (!promptPresetOpen && !promptHistoryOpen) return undefined;
         const onMouseDown = (event) => {
             const target = event.target;
-            if (promptPresetBtnRef.current?.contains(target)) return;
+            if (promptPresetBtnRef.current?.contains(target) || cutoutBtnRef.current?.contains(target)) return;
             if (promptPresetMenuRef.current?.contains(target)) return;
             if (promptHistoryBtnRef.current?.contains(target)) return;
             if (promptHistoryMenuRef.current?.contains(target)) return;
-            setPromptPresetOpen(false);
+            setPromptMenu(null);
             setPromptHistoryOpen(false);
         };
         document.addEventListener("mousedown", onMouseDown);
@@ -727,9 +750,10 @@ function BananaHome({ state, actions, libraryUse }) {
         setParamMenuStyle(bananaParamMenuStyle(paramsRef.current));
     }, []);
     const refreshPromptPresetMenuStyle = useCallback(() => {
-        setPromptPresetMenuStyle(bananaPromptMenuStyle(promptPresetBtnRef.current));
-        setPromptPresetButtonStyle(bananaPromptPresetButtonStyle(promptPresetBtnRef.current));
-    }, []);
+        const anchor = cutoutOpen ? cutoutBtnRef.current : promptPresetBtnRef.current;
+        setPromptPresetMenuStyle(bananaPromptMenuStyle(anchor));
+        setPromptPresetButtonStyle(bananaPromptPresetButtonStyle(anchor));
+    }, [cutoutOpen]);
     const refreshPromptHistoryMenuStyle = useCallback(() => {
         setPromptHistoryMenuStyle(bananaPromptMenuStyle(promptHistoryBtnRef.current));
         setPromptHistoryButtonStyle(bananaPromptPresetButtonStyle(promptHistoryBtnRef.current));
@@ -816,7 +840,12 @@ function BananaHome({ state, actions, libraryUse }) {
     );
     const promptPresetMenu = (
         <div ref={promptPresetMenuRef} className="banana-prompt-preset-menu-portal" style={promptPresetMenuStyle}>
-            <BananaPromptPresetMenu
+            {cutoutOpen ? <BananaCutoutMenu onSelect={text => {
+                actions.setPrompt(text);
+                setPromptOpen(true);
+                setPromptMenu(null);
+                requestAnimationFrame(() => promptInput.current?.focus());
+            }} /> : <BananaPromptPresetMenu
                 presets={state.promptPresets}
                 personalLibrary={state.personalLibrary}
                 pinned={state.pinnedPresets}
@@ -827,13 +856,13 @@ function BananaHome({ state, actions, libraryUse }) {
                 onSelect={(item) => {
                     actions.setPrompt(item.fromLibrary && state.prompt.trim()
                         ? `${state.prompt.trimEnd()}\n\n${item.prompt}` : item.prompt);
-                    setPromptPresetOpen(false);
+                    setPromptMenu(null);
                 }}
                 onSave={async () => {
                     if (await actions.savePromptPreset(promptPresetName)) setPromptPresetName("");
                 }}
                 onDelete={actions.deletePromptPreset}
-            />
+            />}
         </div>
     );
     const promptHistoryMenu = (
@@ -915,7 +944,7 @@ function BananaHome({ state, actions, libraryUse }) {
                     aria-label="历史提示词"
                     onClick={(event) => {
                         event.stopPropagation();
-                        setPromptPresetOpen(false);
+                        setPromptMenu(null);
                         setPromptHistoryOpen((value) => !value);
                     }}
                 >
@@ -924,16 +953,27 @@ function BananaHome({ state, actions, libraryUse }) {
                 <button
                     ref={promptPresetBtnRef}
                     type="button"
-                    className={`banana-prompt-preset-btn ${promptPresetOpen ? "is-open" : ""}`}
+                    className={`banana-prompt-preset-btn ${promptMenu === "preset" ? "is-open" : ""}`}
+                    aria-expanded={promptMenu === "preset"}
                     title="提示词预设"
                     aria-label="提示词预设"
                     onClick={(event) => {
                         event.stopPropagation();
                         setPromptHistoryOpen(false);
-                        setPromptPresetOpen((value) => !value);
+                        setPromptMenu(value => value === "preset" ? null : "preset");
                     }}
                 >
                     预设
+                </button>
+                <button ref={cutoutBtnRef} type="button"
+                    className={`banana-prompt-preset-btn ${cutoutOpen ? "is-open" : ""}`}
+                    title="抠图提示词" aria-label="抠图提示词" aria-expanded={cutoutOpen}
+                    onClick={event => {
+                        event.stopPropagation();
+                        setPromptHistoryOpen(false);
+                        setPromptMenu(value => value === "cutout" ? null : "cutout");
+                    }}>
+                    抠图
                 </button>
             </WorkspaceSectionHeader>
             {promptPresetOpen && promptPresetMenuStyle && typeof document !== "undefined" && document.body
@@ -951,7 +991,7 @@ function BananaHome({ state, actions, libraryUse }) {
                         tabIndex={-1}
                         aria-hidden="true"
                     >
-                        预设
+                        {cutoutOpen ? "抠图" : "预设"}
                     </button>,
                     document.body
                 )
@@ -972,6 +1012,8 @@ function BananaHome({ state, actions, libraryUse }) {
                 : null}
             <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} disabled={imageTool === "upscale"} placeholder={imageTool === "upscale" ? "直接超分使用捕获的主图" : "描述想要生成或修改的图像效果..."} /></div>
         </div>
+        <TextAssistant key={connection.channel + ":" + connection.profile.model} connection={connection} prompt={state.prompt} settings={textSettings}
+            apply={text => { actions.setPrompt(text); setPromptOpen(true); }} />
         <BananaQueueCard runs={state.queueRuns} onDismiss={actions.dismiss} onRetryPlace={actions.retryPlace} onOpenResultFolder={actions.openResultFolder} />
     </div>;
 }
@@ -979,6 +1021,8 @@ function BananaHome({ state, actions, libraryUse }) {
 export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedSettings, onRunsChange, sharedTaskRuns, onDismissSharedRun, onRetrySharedPlace, onRegisterTaskActions, prompt, setPrompt, libraryUse, onPromptPresetsChange, personalLibrary, imageRequestRef }) {
     const { pushStatus } = sharedSettings;
     const [page, setPage] = useState("home");
+    const connection = useTextChannel();
+    const [textSettings, setTextSettings] = useState(false);
     useEffect(() => { if (libraryUse) setPage("home"); }, [libraryUse]);
     const [selectedProvider, setProvider] = usePersistedState("banana_provider", ZHIYING);
     const [builtInProfile, setBuiltInProfile] = usePersistedState("banana_zhiying_profile", EMPTY_PROFILE);
@@ -1480,13 +1524,21 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />
-        <div className="banana-home-panel" style={{ display: isHome ? "flex" : "none", flex: "0 0 auto", minHeight: 0, flexDirection: "column" }}><BananaHome state={state} actions={actions} libraryUse={libraryUse} /></div>
+        <div className="banana-home-panel" style={{ display: isHome ? "flex" : "none", flex: "0 0 auto", minHeight: 0, flexDirection: "column" }}>
+            <BananaHome state={state} actions={actions} libraryUse={libraryUse} connection={connection}
+                textSettings={() => { setTextSettings(true); setPage("settings"); }} />
+        </div>
         <div style={{ display: isHome ? "none" : "block", flex: 1, minHeight: 0 }}>
             <div className="banana-settings-wrap">
                 <SettingsCard cardClass="rh-config-card banana-account-card" title="账户管理" defaultOpen>
+                    <div className="zhiying-segments" role="group" aria-label="账户类型">
+                        <button type="button" aria-pressed={!textSettings} onClick={() => setTextSettings(false)}>图片供应商</button>
+                        <button type="button" aria-pressed={textSettings} onClick={() => setTextSettings(true)}>文本模型 · LLM</button>
+                    </div>
+                    {textSettings ? <TextChannelSettings key={connection.channel} connection={connection} /> :
                     <ZhiyingAccountSettings provider={provider} profile={profile} profiles={customProfiles.filter(item => item.id !== LIBTV)}
                         onSelect={setProvider} onAdd={addProvider} onChange={updateProfile} onRefresh={refresh}
-                        modelResult={modelResult} modelRejected={modelRejected} />
+                        modelResult={modelResult} modelRejected={modelRejected} />}
                 </SettingsCard>
                 <ComfySettings props={sharedSettings} workbenchId={RESULT_WORKBENCH_BANANA} productLabel="织影" />
             </div>

@@ -18,6 +18,33 @@ if (!fs.existsSync(path.join(root, "index.html"))) {
 }
 
 const server = http.createServer(async (request, response) => {
+    // Magpie does not advertise browser CORS. Restrict the preview bridge to
+    // same-origin requests to the two fixed local text endpoints.
+    if (request.url === "/magpie/v1/models" || request.url === "/magpie/v1/chat/completions") {
+        const host = "127.0.0.1:" + server.address().port;
+        const method = request.url.endsWith("/models") ? "GET" : "POST";
+        if (request.headers.host !== host || request.method !== method ||
+            request.headers["sec-fetch-site"] !== "same-origin" ||
+            (method === "POST" && request.headers.origin !== "http://" + host)) {
+            response.writeHead(403).end();
+            return;
+        }
+        const headers = { "Content-Type": "application/json" };
+        if (request.headers.authorization) headers.Authorization = request.headers.authorization;
+        const upstream = http.request({
+            hostname: "127.0.0.1", port: 3425, path: request.url.slice("/magpie".length), method, headers,
+        }, result => {
+            response.writeHead(result.statusCode, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            result.pipe(response);
+        });
+        upstream.on("error", () => {
+            if (!response.headersSent) response.writeHead(502, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ error: { message: "无法连接 Magpie，请检查本机 3425 网关" } }));
+        });
+        response.on("close", () => upstream.destroy());
+        request.pipe(upstream);
+        return;
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
         response.writeHead(405, { Allow: "GET, HEAD" }).end();
         return;

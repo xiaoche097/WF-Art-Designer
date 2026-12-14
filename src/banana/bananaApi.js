@@ -22,6 +22,12 @@ function geminiCompanionConfig(config) {
     return { ...config, baseUrl: baseUrl.href, protocol: GEMINI_IMAGES };
 }
 
+export function isLocalTextGateway(config) {
+    if (config?.protocol !== OPENAI_IMAGES || !config?.textGateway) return false;
+    try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(config.baseUrl).hostname); }
+    catch { return false; }
+}
+
 export function resolveBananaRunConfig(config) {
     let url;
     try {
@@ -34,7 +40,7 @@ export function resolveBananaRunConfig(config) {
     }
 
     const apiKey = String(config?.apiKey || "").trim();
-    if (!apiKey) throw new Error(config.protocol === LIBTV ? "请先填写 libtv 访问口令" : "请先在账户管理中填写 API Key");
+    if (!apiKey && !isLocalTextGateway(config)) throw new Error(config.protocol === LIBTV ? "请先填写 libtv 访问口令" : "请先在账户管理中填写 API Key");
     if (config.protocol === LIBTV) {
         if (url.pathname !== "/") throw new Error("libtv Base URL 只填写主机和端口");
         return { ...config, baseUrl: url.origin, apiKey, protocol: LIBTV, endpointLabel: url.host };
@@ -50,7 +56,7 @@ function headers({ baseUrl, apiKey, protocol }) {
     const requestHeaders = { "Content-Type": "application/json" };
     if (protocol === GEMINI_IMAGES && new URL(baseUrl).hostname === "generativelanguage.googleapis.com") {
         requestHeaders["x-goog-api-key"] = apiKey;
-    } else {
+    } else if (apiKey) {
         requestHeaders.Authorization = `Bearer ${apiKey}`;
     }
     return requestHeaders;
@@ -61,7 +67,7 @@ function bananaResponseError(response, payload, apiKey, { polling = false } = {}
     const status = Number(response?.status || 0);
     const code = String(issue?.code ?? issue?.status ?? issue?.type ?? "");
     const detail = issue?.message || (typeof issue === "string" ? payload.message || issue : "") || response?.statusText || "";
-    const clean = String(detail).replaceAll(apiKey, "[已隐藏]");
+    const clean = apiKey ? String(detail).replaceAll(apiKey, "[已隐藏]") : String(detail);
     const credentials = [401, 403].includes(status) || /^(?:401|403|authentication_error|invalid_token|permission_denied)$/i.test(code) ||
         /(?:api[ _-]?key|access[ _-]?token).{0,30}(?:invalid|incorrect|expired|missing|revoked)|(?:invalid|incorrect|expired|missing|revoked).{0,30}(?:api[ _-]?key|access[ _-]?token)|unauthenticated|unauthorized|密钥.{0,12}(?:无效|错误|过期|缺失)|(?:无效|错误|过期).{0,12}(?:密钥|API\s*Key)/i.test(`${code} ${clean}`);
     const transport = [0, 408, 504].includes(status);
@@ -376,6 +382,40 @@ export async function runBananaImageUntilComplete(config, task, images, { onRetr
     return retryBananaOperation(() => runBananaImage(checked, task, images), { signal: task.signal, onRetry, wait });
 }
 
+function textEndpoint(config, endpoint) {
+    if (config.textGateway && config.baseUrl === "http://127.0.0.1:3425/v1" &&
+        globalThis.location?.hostname === "127.0.0.1" && globalThis.document?.querySelector(".web-preview-bar")) {
+        return "/magpie/v1/" + endpoint;
+    }
+    return config.baseUrl + "/" + endpoint;
+}
+
+export async function fetchTextModels(config, signal) {
+    const checked = resolveBananaRunConfig(config);
+    if (checked.protocol === LIBTV) throw Error("libtv 当前渠道仅支持图片生成与编辑");
+    const response = await bananaNetwork(() => hostFetch(textEndpoint(checked, "models"), {
+        headers: headers(checked), timeoutMs: 15000, signal,
+    }), signal);
+    const data = responseJson(response, checked.apiKey);
+    const list = checked.protocol === OPENAI_IMAGES ? data.data : data.models;
+    if (!Array.isArray(list)) throw Error("无法读取文本模型列表，请手动填写模型 ID");
+    const models = list.flatMap(item => {
+        const id = String(typeof item === "string" ? item : item?.id || item?.name || "").trim().replace(/^models\//, "");
+        if (!id || imageModelKind(id, item) === "image" || /(?:^|[-_/.])(embedding[s]?|rerank|tts|whisper|moderation|video|sora|veo|audio)(?:[-_/.]|$)/i.test(id)) return [];
+        if (Array.isArray(item?.supportedGenerationMethods) && !item.supportedGenerationMethods.includes("generateContent")) return [];
+        return [id];
+    });
+    if (!models.length) throw Error("未找到文本模型，请手动填写模型 ID");
+    return [...new Set(models)];
+}
+
+export function runTextModel(config, prompt, signal) {
+    const model = String(config.model || "").trim();
+    if (!model) throw Error("请先在账户管理中选择文本模型");
+    if (!prompt?.trim()) throw Error("请输入要发送的文字");
+    return runBananaVision(config, { model, prompt: prompt.trim(), images: [], signal });
+}
+
 export async function runBananaVision(config, { model, prompt, images, signal }) {
     const checked = resolveBananaRunConfig(config);
     if (checked.protocol === LIBTV) throw Error("libtv 当前渠道仅支持图片生成与编辑");
@@ -388,18 +428,18 @@ export async function runBananaVision(config, { model, prompt, images, signal })
         ] }],
     } : {
         model,
-        messages: [{ role: "user", content: [
+        messages: [{ role: "user", content: images.length ? [
             { type: "text", text: prompt },
             ...images.map(image => ({ type: "image_url", image_url: { url: dataImage(image.base64, image.mimeType) } })),
-        ] }],
+        ] : prompt }],
     };
-    const response = await bananaNetwork(() => hostFetch(`${checked.baseUrl}/${endpoint}`, {
+    const response = await bananaNetwork(() => hostFetch(textEndpoint(checked, endpoint), {
         method: "POST", headers: headers(checked), body: JSON.stringify(body), timeoutMs: 90000, signal,
     }), signal);
     const data = responseJson(response, checked.apiKey);
     const content = gemini
         ? data.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || "").join("")
         : data.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error("视觉模型没有返回分析文字");
+    if (typeof content !== "string" || !content.trim()) throw new Error(images.length ? "视觉模型没有返回分析文字" : "文本模型未返回文字");
     return content;
 }

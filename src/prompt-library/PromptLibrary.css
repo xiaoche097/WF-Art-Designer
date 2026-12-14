@@ -11,6 +11,29 @@
     gap: 6px;
 }
 .wfa-library-toolbar { justify-content: space-between; }
+.wfa-library-tabs {
+    display: grid;
+    grid-template-columns: 1fr .85fr 1.85fr;
+    width: 100%;
+    gap: 4px;
+}
+.wfa-library-tabs button[aria-pressed] {
+    min-width: 0;
+    padding-inline: 2px;
+    font-size: 12px;
+}
+.wfa-library-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.wfa-nano-options { display: grid; gap: 7px; font-size: 12px; margin-block: 10px; }
+.wfa-nano-options label { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; }
+.wfa-nano-options :is(input, select) {
+    min-width: 0;
+    padding: 6px;
+    border-radius: 5px;
+    border: 1px solid var(--wf-border);
+    background: var(--wf-field);
+    color: var(--wf-text);
+    font: inherit;
+}
 .wfa-prompt-library button {
     min-height: 34px;
     padding: 5px 10px;

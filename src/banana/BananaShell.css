@@ -760,6 +760,21 @@ body.wfa-dropdown-focus-active :is(
     font-size: 10px;
 }
 
+.banana-cutout-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+}
+
+.banana-cutout-list .banana-prompt-preset-select {
+    justify-content: center;
+    background: rgba(255, 255, 255, .045);
+}
+
+.banana-cutout-list .banana-prompt-preset-empty {
+    grid-column: 1 / -1;
+}
+
 .banana-prompt-preset-pin {
     height: 34px;
     padding: 0;
@@ -804,6 +819,31 @@ body.wfa-dropdown-focus-active :is(
 
 .banana-account-card {
     position: relative;
+}
+
+.wf-text-assistant summary {
+    cursor: pointer;
+    padding: 10px 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.wf-text-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 12px 12px;
+    font-size: 12px;
+}
+.wf-text-body button:disabled { opacity: .5; cursor: default; }
+.wf-text-response {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 220px;
+    overflow-y: auto;
+    user-select: text;
+    padding: 9px;
+    background: var(--wf-field);
+    border-radius: var(--wf-radius);
 }
 
 .banana-account-stack {
