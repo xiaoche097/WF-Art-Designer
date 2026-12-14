@@ -31,7 +31,7 @@ import { ComfySettings } from "../comfy/ComfyShell.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
 import { bananaCancelled, retryBananaOperation } from "./bananaRetry.js";
 import { readModelImageOptions, resolveModelImageSelection } from "./imageModelOptions.js";
-import { IMAGE_TOOL_LABELS, SEARCH_LABELS, THINKING_LABELS, isNanoBanana3, nanoBanana3ImageOptions, nanoBanana3Tool } from "./nanoBanana3.js";
+import { IMAGE_TOOL_LABELS, SEARCH_LABELS, THINKING_LABELS, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3ImageOptions, nanoBanana3Tool } from "./nanoBanana3.js";
 import { getLibraryCategory, libraryCatalog, libraryCategories } from "../prompt-library/catalog.js";
 import { imageModelKind } from "./imageModelFilter.js";
 import { CUSTOM, EMPTY_PROFILE, LIBTV_PROFILE, ZHIYING, ZhiyingAccountSettings } from "./ZhiyingAccountSettings.jsx";
@@ -996,7 +996,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const modelResult = cached?.baseUrl === profile.baseUrl && cached?.protocol === profile.protocol && cached?.apiKey === profile.apiKey ? cached : null;
     const models = modelResult?.models || [];
     const optionsByModel = modelResult?.byModel;
-    const modelNames = { ...(isNanoBanana3(profile.model) ? { [profile.model]: "Nano Banana 3" } : {}), ...modelResult?.modelNames };
+    const modelNames = { ...(profile.protocol !== LIBTV && isNanoBanana3(profile.model) ? { [profile.model]: NANO_BANANA_3_ID } : {}), ...modelResult?.modelNames };
     const refreshing = modelResult?.pending === true;
     const modelRequestSequence = useRef(0);
     const patchProfile = (patch) => {

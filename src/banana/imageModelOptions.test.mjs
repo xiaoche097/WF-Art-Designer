@@ -54,11 +54,14 @@ test("OpenAI-configured Nano Banana 3 keeps basic generation and routes advanced
             : { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "AQID" } }] } }] }));
     });
     const config = { baseUrl: "https://provider.example/gateway/v1", apiKey: "test-key", protocol: "openai" };
-    const task = { model: "gemini-nano-banana-3", imageTool: "generate", prompt: "A picture",
+    const task = { model: "zhiying/nano-banana-3-preview", imageTool: "generate", prompt: "A picture",
         openAiSizeMode: "ratio-and-resolution", aspectRatio: "1:8", size: "4K", thinkingLevel: "MEDIUM" };
-    await runBananaImage(config, task);
+    await runBananaImage(config, { ...task, background: "opaque", thinkingLevel: "HIGH" });
     assert.equal(requests[0].url, "https://provider.example/gateway/v1/images/generations");
     assert.equal(requests[0].body.size, "1:8");
+    assert.equal(requests[0].body.model, "gemini-nano-banana-3");
+    assert.equal(requests[0].body.thinking_level, "high");
+    assert.equal(requests[0].body.background, "opaque");
     const image = { base64: "AQID", mimeType: "image/png" };
     await runBananaImage(config, { ...task, googleSearch: "images" }, image);
     assert.equal(requests[1].url, "https://provider.example/gateway/v1beta/models/gemini-nano-banana-3:generateContent");

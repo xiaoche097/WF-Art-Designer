@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { RhSecureKeyField } from "../runninghub/ui/RhApiKeySettingsBlock.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES } from "./bananaApi.js";
 import { LIBTV, LIBTV_BASE_URL } from "./libtvApi.js";
+import { isNanoBanana3, NANO_BANANA_3_ID } from "./nanoBanana3.js";
 
 export const ZHIYING = "zhiying";
 export const CUSTOM = "custom";
@@ -15,7 +16,7 @@ function ModelPicker({ value, result, rejected, onSelect, onRefresh }) {
     const [query, setQuery] = useState("");
     const models = result?.models || [];
     const pending = result?.pending === true;
-    const nameFor = model => result?.modelNames?.[model] || model;
+    const nameFor = model => result?.modelNames?.[model] || (isNanoBanana3(model) ? NANO_BANANA_3_ID : model);
     const filtered = models.filter(model => `${model} ${nameFor(model)}`.toLowerCase().includes(query.trim().toLowerCase()));
     const selected = rejected ? "" : value;
 

@@ -4,7 +4,7 @@ import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
 import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
 import { backgroundPrompt, imageBackgroundOptions, validateBinaryMask, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
-import { geminiSearchTools, isNanoBanana3, nanoBanana3Payload } from "./nanoBanana3.js";
+import { geminiSearchTools, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3Payload } from "./nanoBanana3.js";
 
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
@@ -12,9 +12,7 @@ export const OPENAI_IMAGES = "openai";
 function needsNanoBanana3NativeApi(task) {
     return isNanoBanana3(task.model) && (
         task.imageTool && task.imageTool !== "generate" ||
-        task.googleSearch === "web" || task.googleSearch === "images" ||
-        task.thinkingLevel && task.thinkingLevel !== "MEDIUM" ||
-        task.background && task.background !== "auto"
+        task.googleSearch === "web" || task.googleSearch === "images"
     );
 }
 
@@ -120,7 +118,7 @@ export async function fetchBananaModels(config) {
     }));
     const models = Object.keys(byModel);
     const excludedModels = [...excluded].filter(id => !Object.hasOwn(byModel, id));
-    const modelNames = Object.fromEntries(models.filter(isNanoBanana3).map(id => [id, "Nano Banana 3"]));
+    const modelNames = Object.fromEntries(models.filter(isNanoBanana3).map(id => [id, NANO_BANANA_3_ID]));
     return { models, byModel, modelNames, excludedModels, endpointLabel: checked.endpointLabel, latencyMs: Date.now() - start };
 }
 
@@ -238,8 +236,7 @@ async function runGemini(config, task, images, companion = false) {
     const stream = nano3 && body.generationConfig.imageConfig?.imageSize === "8K" &&
         new URL(config.baseUrl).hostname === "generativelanguage.googleapis.com";
     const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
-    const model = companion ? task.model.replace(/^zhiying\//i, "") : task.model;
-    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(model)}:${method}`, {
+    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:${method}`, {
         method: "POST",
         headers: headers(config),
         body: JSON.stringify(body),
@@ -248,7 +245,8 @@ async function runGemini(config, task, images, companion = false) {
         signal: task.signal,
         ...(companion ? { redirect: "error" } : {}),
     }), task.signal);
-    if (companion && [404, 405, 501].includes(response.status)) {
+    if (companion && ([404, 405, 501].includes(response.status) ||
+        response.ok && !stream && !String(response.body).trimStart().startsWith("{"))) {
         throw Object.assign(Error("当前供应商未开放此模型的 Gemini 图片接口，请在账户管理中配置支持该功能的 Gemini 线路"), { retryable: false });
     }
     const json = stream && response.ok && /^data:/m.test(response.body)
@@ -270,6 +268,8 @@ async function runOpenAi(config, task, images) {
     const { baseUrl, apiKey } = config;
     const fields = {
         model: task.model, prompt: task.prompt, n: 1, ...openAiImageSizeFields(task),
+        ...(isNanoBanana3(task.model) && ["MINIMAL", "HIGH"].includes(task.thinkingLevel) ?
+            { thinking_level: task.thinkingLevel.toLowerCase() } : {}),
         ...(task.background && task.background !== "auto" ? { background: task.background } : {}),
         ...(task.background === "transparent" ? { output_format: "png" } : {}),
     };
@@ -294,6 +294,7 @@ async function runOpenAi(config, task, images) {
 export async function runBananaImage(config, task, imageOrImages) {
     const checked = resolveBananaRunConfig(config);
     const normalizedTask = { ...task, prompt: String(task.prompt || "").trim() };
+    if (checked.protocol !== LIBTV && isNanoBanana3(task.model)) normalizedTask.model = NANO_BANANA_3_ID;
     if (bananaNeedsPrompt(checked.protocol, normalizedTask) && !normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
     const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
