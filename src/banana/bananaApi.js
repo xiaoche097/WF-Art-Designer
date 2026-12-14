@@ -60,7 +60,7 @@ function bananaResponseError(response, payload, apiKey, { polling = false } = {}
     const issue = payload?.error || payload;
     const status = Number(response?.status || 0);
     const code = String(issue?.code ?? issue?.status ?? issue?.type ?? "");
-    const detail = issue?.message || (typeof issue === "string" ? issue : "") || response?.statusText || "";
+    const detail = issue?.message || (typeof issue === "string" ? payload.message || issue : "") || response?.statusText || "";
     const clean = String(detail).replaceAll(apiKey, "[已隐藏]");
     const credentials = [401, 403].includes(status) || /^(?:401|403|authentication_error|invalid_token|permission_denied)$/i.test(code) ||
         /(?:api[ _-]?key|access[ _-]?token).{0,30}(?:invalid|incorrect|expired|missing|revoked)|(?:invalid|incorrect|expired|missing|revoked).{0,30}(?:api[ _-]?key|access[ _-]?token)|unauthenticated|unauthorized|密钥.{0,12}(?:无效|错误|过期|缺失)|(?:无效|错误|过期).{0,12}(?:密钥|API\s*Key)/i.test(`${code} ${clean}`);
@@ -217,6 +217,31 @@ async function collectBananaImages(json, readImages, config, task, httpStatus) {
     }
 }
 
+function missingInputMedia(response) {
+    if (response.status === 202 || !/inputMedia/i.test(response.body)) return false;
+    let payload;
+    try { payload = JSON.parse(response.body); }
+    catch { return !response.ok && /请提交\s*inputMedia|inputMedia.{0,24}required/i.test(response.body); }
+    if (response.ok && !payload?.error && payload?.success !== false && !(Number(payload?.code) >= 400)) return false;
+    const { id, path, status } = imageTask(payload);
+    if (id || path || pendingTask.test(status)) return false;
+    const problem = [payload?.message, payload?.error?.message, payload?.error, payload?.detail, payload?.code].join(" ");
+    return /inputMedia/i.test(problem) &&
+        /INVALID_GEMINI_IMAGE_PARAMS|请提交\s*inputMedia|inputMedia.{0,24}required/i.test(problem);
+}
+
+// Only replay an explicitly rejected edit. Never resubmit an accepted job or a poll.
+async function submitImageEdit(task, images, send) {
+    const response = await bananaNetwork(() => send(), task.signal);
+    if (!images.length || !isNanoBanana3(task.model) || !missingInputMedia(response)) return response;
+    const media = images.map(image => dataImage(image.base64, image.mimeType || "image/png"));
+    const retry = await bananaNetwork(() => send(media), task.signal);
+    if (missingInputMedia(retry)) {
+        throw Object.assign(Error("已补传参考图，但中转线路仍拒绝图片参数。请检查线路的 inputMedia 转换。"), { retryable: false });
+    }
+    return retry;
+}
+
 async function runGemini(config, task, images, companion = false) {
     const parts = [
         { text: task.prompt },
@@ -236,15 +261,16 @@ async function runGemini(config, task, images, companion = false) {
     const stream = nano3 && body.generationConfig.imageConfig?.imageSize === "8K" &&
         new URL(config.baseUrl).hostname === "generativelanguage.googleapis.com";
     const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
-    const response = await bananaNetwork(() => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:${method}`, {
+    const inputs = nano3 && task.imageTool === "mask" ? [...images, task.mask] : images;
+    const response = await submitImageEdit(task, inputs, inputMedia => hostFetch(`${config.baseUrl}/models/${encodeURIComponent(task.model)}:${method}`, {
         method: "POST",
         headers: headers(config),
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, inputMedia }),
         timeoutMs: task.timeoutMs,
         hostTimeoutBufferMs: 0,
         signal: task.signal,
         ...(companion ? { redirect: "error" } : {}),
-    }), task.signal);
+    }));
     if (companion && ([404, 405, 501].includes(response.status) ||
         response.ok && !stream && !String(response.body).trimStart().startsWith("{"))) {
         throw Object.assign(Error("当前供应商未开放此模型的 Gemini 图片接口，请在账户管理中配置支持该功能的 Gemini 线路"), { retryable: false });
@@ -274,11 +300,11 @@ async function runOpenAi(config, task, images) {
         ...(task.background === "transparent" ? { output_format: "png" } : {}),
     };
     const options = { timeoutMs: task.timeoutMs, hostTimeoutBufferMs: 0, signal: task.signal };
-    const response = await bananaNetwork(() => images.length
+    const response = await submitImageEdit(task, images, inputMedia => images.length
         ? hostFetchFormDataMultiFiles(
             `${baseUrl}/images/edits`,
-            fields,
-            images.map((image) => ({ ...image, field: "image[]" })),
+            inputMedia ? { ...fields, inputMedia: JSON.stringify(inputMedia) } : fields,
+            images.map((image) => ({ ...image, field: inputMedia && images.length === 1 ? "image" : "image[]" })),
             headers(config),
             options,
         )
@@ -287,7 +313,7 @@ async function runOpenAi(config, task, images) {
             headers: headers(config),
             body: JSON.stringify(fields),
             ...options,
-        }), task.signal);
+        }));
     return collectBananaImages(responseJson(response, apiKey), openAiResults, config, task, response.status);
 }
 
@@ -297,7 +323,11 @@ export async function runBananaImage(config, task, imageOrImages) {
     if (checked.protocol !== LIBTV && isNanoBanana3(task.model)) normalizedTask.model = NANO_BANANA_3_ID;
     if (bananaNeedsPrompt(checked.protocol, normalizedTask) && !normalizedTask.prompt) throw new Error("请填写提示词");
     if (!normalizedTask.model) throw new Error("请在账户管理中填写或选择模型");
-    const images = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter((image) => image?.base64);
+    const inputs = (Array.isArray(imageOrImages) ? imageOrImages : [imageOrImages]).filter(Boolean);
+    const images = inputs.filter(image => image.base64);
+    if (isNanoBanana3(normalizedTask.model) && images.length !== inputs.length) {
+        throw Object.assign(Error("参考图数据为空，请重新捕获图片"), { retryable: false });
+    }
     const companion = checked.protocol === OPENAI_IMAGES && needsNanoBanana3NativeApi(task);
     const nativeTool = (checked.protocol === GEMINI_IMAGES || companion) && isNanoBanana3(task.model) ? task.imageTool : null;
     const background = nativeTool === "cutout" ? "transparent"
