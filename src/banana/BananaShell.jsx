@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { core, app } from "photoshop";
 import { usePersistedState } from "../hooks/usePersistedState.js";
 import { TextAssistant, TextChannelSettings, useTextChannel } from "./TextChannel.jsx";
+import { PromptRewrite } from "./PromptRewrite.jsx";
 import { isInWebView, photoshop, wfArtAssistantPeekUploadSessionRawBase64, wfArtAssistantReleaseUploadSession } from "../bridge/uxpBridge.js";
 import { captureAll, computeRhPlaceContextBoundsSync } from "../components/ImageUpload/captureUtils.js";
 import { useSquareSelectionWarning } from "../components/ImageUpload/SquareSelectionWarning.jsx";
@@ -688,6 +689,14 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
     const [captureOpen, setCaptureOpen] = useState(true);
     const [promptOpen, setPromptOpen] = useState(true);
     const promptInput = useRef(null);
+    const [rewrite, setRewrite] = useState(null);
+    const rewriteLabels = bananaImageEntries(state.pendingUpload, state.multiUploads, state.multiImageMode)
+        .map(({ key }, i) => `第${i + 1}张图片是${bananaSlotLabel(key)}`).join("；");
+    const startRewrite = () => {
+        setPromptOpen(true);
+        setRewrite(previous => ({ id: (previous?.id || 0) + 1, prompt: state.prompt, labels: rewriteLabels }));
+    };
+    useEffect(() => { setRewrite(null); }, [connection.channel, connection.profile, state.imageTool]);
     useEffect(() => {
         if (!libraryUse) return undefined;
         setPromptOpen(true);
@@ -936,6 +945,13 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
         </div>
         <div className={`wfa-card banana-prompt-card ${promptOpen ? "" : "is-collapsed"}`}>
             <WorkspaceSectionHeader title="提示词" open={promptOpen} onToggle={() => setPromptOpen(value => !value)}>
+                <button type="button" className="banana-prompt-preset-btn wf-rewrite-trigger"
+                    title="用亚马逊女装美工专家改写当前提示词，仅发送文字" aria-expanded={!!rewrite}
+                    disabled={imageTool === "upscale"} onClick={event => {
+                        event.stopPropagation();
+                        if (rewrite) setRewrite(null);
+                        else startRewrite();
+                    }}>AI-改写</button>
                 <button
                     ref={promptHistoryBtnRef}
                     type="button"
@@ -1012,6 +1028,14 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 : null}
             <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} disabled={imageTool === "upscale"} placeholder={imageTool === "upscale" ? "直接超分使用捕获的主图" : "描述想要生成或修改的图像效果..."} /></div>
         </div>
+        {rewrite && imageTool !== "upscale" && <PromptRewrite key={rewrite.id} source={rewrite} connection={connection}
+            prompt={state.prompt} labels={rewriteLabels} settings={textSettings} close={() => setRewrite(null)}
+            retry={startRewrite} apply={text => {
+                actions.setPrompt(text);
+                setRewrite(null);
+                setPromptOpen(true);
+                requestAnimationFrame(() => promptInput.current?.focus());
+            }} />}
         <TextAssistant key={connection.channel + ":" + connection.profile.model} connection={connection} prompt={state.prompt} settings={textSettings}
             apply={text => { actions.setPrompt(text); setPromptOpen(true); }} />
         <BananaQueueCard runs={state.queueRuns} onDismiss={actions.dismiss} onRetryPlace={actions.retryPlace} onOpenResultFolder={actions.openResultFolder} />

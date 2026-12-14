@@ -409,26 +409,28 @@ export async function fetchTextModels(config, signal) {
     return [...new Set(models)];
 }
 
-export function runTextModel(config, prompt, signal) {
+export function runTextModel(config, prompt, signal, systemInstruction) {
     const model = String(config.model || "").trim();
     if (!model) throw Error("请先在账户管理中选择文本模型");
     if (!prompt?.trim()) throw Error("请输入要发送的文字");
-    return runBananaVision(config, { model, prompt: prompt.trim(), images: [], signal });
+    return runBananaVision(config, { model, prompt: prompt.trim(), images: [], signal, systemInstruction });
 }
 
-export async function runBananaVision(config, { model, prompt, images, signal }) {
+export async function runBananaVision(config, { model, prompt, images, signal, systemInstruction }) {
     const checked = resolveBananaRunConfig(config);
     if (checked.protocol === LIBTV) throw Error("libtv 当前渠道仅支持图片生成与编辑");
     const gemini = checked.protocol === GEMINI_IMAGES;
     const endpoint = gemini ? `models/${encodeURIComponent(model)}:generateContent` : "chat/completions";
     const body = gemini ? {
+        ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
         contents: [{ role: "user", parts: [
             { text: prompt },
             ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: image.base64 } })),
         ] }],
     } : {
         model,
-        messages: [{ role: "user", content: images.length ? [
+        messages: [...(systemInstruction ? [{ role: "system", content: systemInstruction }] : []),
+            { role: "user", content: images.length ? [
             { type: "text", text: prompt },
             ...images.map(image => ({ type: "image_url", image_url: { url: dataImage(image.base64, image.mimeType) } })),
         ] : prompt }],

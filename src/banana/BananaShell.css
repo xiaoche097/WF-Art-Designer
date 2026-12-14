@@ -476,6 +476,40 @@ body.wfa-dropdown-focus-active :is(
     pointer-events: none;
 }
 
+.banana-prompt-card .wf-rewrite-trigger {
+    color: var(--wf-accent);
+    border-color: var(--wf-accent);
+    white-space: nowrap;
+}
+.wf-rewrite-trigger:disabled { opacity: .5; cursor: default; }
+.wf-rewrite header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    font-size: 13px;
+}
+.wf-rewrite .wf-text-body { overflow-wrap: anywhere; }
+.wf-rewrite textarea.banana-prompt-textarea { min-height: 140px; }
+.wf-rewrite-examples {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+}
+.wf-rewrite-examples button {
+    color: var(--wf-text);
+    background: var(--wf-field);
+    border: 1px solid var(--wf-border);
+    border-radius: 5px;
+    padding: 7px 2px;
+    font: inherit;
+    cursor: pointer;
+}
+@media (max-width: 360px) {
+    .banana-prompt-card .banana-prompt-preset-btn { margin-left: 3px; padding-inline: 4px; }
+    .banana-prompt-card .wfa-section-toggle { gap: 3px; padding-left: 6px; }
+}
+
 .banana-multi-image-btn {
     min-width: 34px;
 }

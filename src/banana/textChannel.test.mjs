@@ -49,3 +49,21 @@ test("Gemini supports text only while preserving existing multimodal requests", 
     assert.deepEqual(parts[0], [{text:"hello"}]);
     assert.equal(parts[1][1].inlineData.data, "AQID");
 });
+
+test("rewrite uses a separate expert instruction and sends no image data on either protocol", async t => {
+    const requests = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        requests.push(JSON.parse(options.body));
+        return Response.json(url.endsWith("/chat/completions")
+            ? { choices: [{ message: { content: "改写稿" } }] }
+            : { candidates: [{ content: { parts: [{ text: "改写稿" }] } }] });
+    });
+    const prompt = "图2上衣给图1穿，别动裤子";
+    const expert = "保留图号和商品细节";
+    assert.equal(await runTextModel(local, prompt, undefined, expert), "改写稿");
+    assert.deepEqual(requests[0].messages, [{ role: "system", content: expert }, { role: "user", content: prompt }]);
+    assert.equal(await runTextModel({ ...local, baseUrl: "https://example.org", apiKey: "test-key",
+        protocol: "gemini", model: "gemini-flash" }, prompt, undefined, expert), "改写稿");
+    assert.deepEqual(requests[1].systemInstruction, { parts: [{ text: expert }] });
+    assert.deepEqual(requests[1].contents, [{ role: "user", parts: [{ text: prompt }] }]);
+});

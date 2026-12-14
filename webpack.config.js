@@ -10,6 +10,7 @@ const isProduction = process.env.NODE_ENV === "production" || cliMode === "produ
 const devtool = isProduction ? false : "source-map";
 
 const commonRules = [
+    { test: /SKILL\.md$/, type: "asset/source" },
     {
         test: /\.jsx?$/,
         exclude: /node_modules/,

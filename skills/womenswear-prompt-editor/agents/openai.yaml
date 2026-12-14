@@ -1,0 +1,4 @@
+interface:
+  display_name: "亚马逊女装美工"
+  short_description: "把精修、换装、调色和女装商品图需求改写为可执行的图像提示词"
+  default_prompt: "用 $womenswear-prompt-editor 帮我改写女装商品图提示词。"

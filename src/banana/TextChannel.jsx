@@ -18,7 +18,7 @@ export function useTextChannel() {
     return { channel, select, profile, change };
 }
 
-function useTextRequest(profile) {
+export function useTextRequest(profile) {
     const [status, setStatus] = useState({ pending: false });
     const current = useRef(null);
     useEffect(() => {
