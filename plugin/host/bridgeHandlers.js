@@ -2,6 +2,7 @@
  * UXP Host Bridge Handlers
  * Handle postMessage requests from WebView and return serializable results. */
 import { runAiAppAndWaitInHost } from "./runninghubAiAppRunnerHost.js";
+import { withReturnDocument } from "./returnDocument.js";
 import retouchHost from "./retouch/retouchHost.js";
 import edgePushHost from "./retouch/edgePushHost.js";
 import clothHost from "./retouch/clothHost.js";
@@ -338,6 +339,13 @@ async function wfArtAssistantSelectDocumentForPlace(batchPlay, docId) {
     ], { synchronousExecution: true });
 }
 
+async function placeInTargetDocument(batchPlay, docId, options, place) {
+    const select = id => wfArtAssistantSelectDocumentForPlace(batchPlay, id);
+    if (options?.fallbackToActive) return withReturnDocument(photoshop.app, docId, select, place);
+    await select(docId);
+    return place(false);
+}
+
 async function wfArtAssistantPlaceSessionToken(batchPlay, fileSessionToken) {
     await batchPlay([
         {
@@ -503,7 +511,7 @@ async function wfArtAssistantPlaceFolderImageIntoGroup({ storageFs, folder, file
         const placed = await finalizePlaceWithOptionalEdgeFeather(photoshop, { batchPlay, activeDoc: doc, selBounds: targetBounds, placeOpts });
         if (placed?.maskWarning) warnings?.push(placed.maskWarning);
     }
-    await wfArtAssistantMoveCurrentLayerIntoGroup(doc, group, ElementPlacement, logTag);
+    if (group) await wfArtAssistantMoveCurrentLayerIntoGroup(doc, group, ElementPlacement, logTag);
 }
 
 async function wfArtAssistantFinishPlace(batchPlay, selBounds, placeOpts) {
@@ -520,14 +528,15 @@ async function wfArtAssistantPlaceFileTokenIntoPs({ fileSessionToken, docId, sav
     }
     const batchPlay = photoshop.action.batchPlay;
     let maskWarning = null;
-    await photoshop.core.executeAsModal(async () => {
-        await wfArtAssistantSelectDocumentForPlace(batchPlay, docId);
-        const targetBounds = await wfArtAssistantResolvePlaceBounds(batchPlay, { savedBounds, preferSavedBounds, logTag });
+    await photoshop.core.executeAsModal(() => placeInTargetDocument(batchPlay, docId, placeOpts, async fallback => {
+        const targetBounds = await wfArtAssistantResolvePlaceBounds(batchPlay, {
+            savedBounds: fallback ? null : savedBounds, preferSavedBounds: !fallback && preferSavedBounds, logTag,
+        });
         await wfArtAssistantClearSelectionBeforePlace(batchPlay, logTag);
         await wfArtAssistantPlaceSessionToken(batchPlay, fileSessionToken);
         await wfArtAssistantFitPlacedLayerIntoBounds(batchPlay, targetBounds, logTag);
         maskWarning = await wfArtAssistantFinishPlace(batchPlay, targetBounds, placeOpts);
-    }, { commandName });
+    }), { commandName });
     return { ok: true, ...(maskWarning ? { maskWarning } : {}) };
 }
 
@@ -1627,6 +1636,7 @@ async function wfArtAssistantExecutePsCaptureSelectionModalCore(mode, sizeOpts) 
             uploadWidth: pw,
             uploadHeight: ph,
             docId: doc.id,
+            docName: doc.name,
             bounds,
             mimeType: uploadMime,
             uploadFormat,
@@ -2021,19 +2031,19 @@ export function setupBridge(webviewEl, onReady) {
                     const batchPlay = photoshop.action.batchPlay;
                     const finalGroupNameDoc = (typeof groupName === "string" && groupName.trim()) ? groupName.trim() : "WF美工助手图修";
                     const placeMaskWarnDoc = [];
-                    await photoshop.core.executeAsModal(async () => {
-                        await wfArtAssistantSelectDocumentForPlace(batchPlay, docId);
+                    await photoshop.core.executeAsModal(() => placeInTargetDocument(batchPlay, docId, placeOpts, async fallback => {
                         const doc = app.activeDocument;
                         if (!doc) throw new Error("Document does not exist");
                         const canvasBounds = await wfArtAssistantReadCanvasBoundsFromPs(batchPlay);
-                        const group = await doc.createLayerGroup({ name: finalGroupNameDoc });
+                        const activeBounds = fallback ? await wfArtAssistantReadSelectionBoundsFromPs(batchPlay) || canvasBounds : null;
+                        const group = placeOpts?.ungrouped ? null : await doc.createLayerGroup({ name: finalGroupNameDoc });
                         const { ElementPlacement } = require("photoshop").constants;
-                        await wfArtAssistantMoveGroupToDocumentRoot(doc, group, ElementPlacement, "[WfArtAssistant PlaceIntoDocumentGroup]");
+                        if (group) await wfArtAssistantMoveGroupToDocumentRoot(doc, group, ElementPlacement, "[WfArtAssistant PlaceIntoDocumentGroup]");
                         let lastSubcanvasSelBounds = null;
                         for (let i = 0; i < entries.length; i++) {
                             const { fileName, bounds } = entries[i] || {};
                             if (!fileName) continue;
-                            const targetBounds = wfArtAssistantSelectionBoundsFromRect(bounds) || canvasBounds;
+                            const targetBounds = activeBounds || wfArtAssistantSelectionBoundsFromRect(bounds) || canvasBounds;
                             if (!isFullCanvasSelBounds(targetBounds, canvasBounds.width, canvasBounds.height)) {
                                 lastSubcanvasSelBounds = targetBounds;
                             }
@@ -2056,7 +2066,7 @@ export function setupBridge(webviewEl, onReady) {
                             activeDoc: doc,
                             selBounds: lastSubcanvasSelBounds,
                         });
-                    }, { commandName: "WF美工助手 批量置入文档图层组" });
+                    }), { commandName: "WF美工助手 批量置入文档图层组" });
                     result = { ok: true, ...(placeMaskWarnDoc.length ? { maskWarning: placeMaskWarnDoc.join("; ") } : {}) };
                     break;
                 }

@@ -10,6 +10,7 @@ import { PromptLibrary } from "../../prompt-library/PromptLibrary.jsx";
 import { PsTools } from "../../ps-tools/PsTools.jsx";
 import { CreativeCenter } from "../../creative/CreativeCenter.jsx";
 import { BananaShell } from "../../banana/BananaShell.jsx";
+import { useTaskPages } from "../../banana/TaskPages.jsx";
 
 function hexToRgb(hex) {
     const h = hex.replace("#", "");
@@ -981,7 +982,8 @@ function RhSettingsPlaceholder({
 export function RunninghubShell({ isActiveProduct = true, browserPreview = false }) {
     const { pushStatus } = useStatus();
     const [activeProduct, setActiveProduct] = usePersistedState("wfa_active_product", "runninghub");
-    const [zhiyingPrompt, setZhiyingPrompt] = usePersistedState("banana_prompt", "");
+    const taskPages = useTaskPages();
+    const [zhiyingPrompt, setZhiyingPrompt] = taskPages.field("prompt", usePersistedState("banana_prompt", ""));
     const zhiyingImageRequestRef = useRef(null);
     const [libraryUse, setLibraryUse] = useState(0);
     const [zhiyingPresets, setZhiyingPresets] = useState([]);
@@ -999,7 +1001,7 @@ export function RunninghubShell({ isActiveProduct = true, browserPreview = false
         setLibraryUse(count => count + 1);
         changeProduct("banana");
         pushStatus("已追加到织影提示词", 2500);
-    }, [changeProduct, pushStatus]);
+    }, [changeProduct, pushStatus, setZhiyingPrompt]);
     const [inputFontSize, setInputFontSize] = useState(13);
     const loadFontSize = useCallback(() => {
         const savedFontSize = readCompatLocalStorage("wfa_input_font_size");
@@ -1351,7 +1353,7 @@ export function RunninghubShell({ isActiveProduct = true, browserPreview = false
                 <BananaShell
                     imageRequestRef={zhiyingImageRequestRef}
                     activeProduct={activeProductMode}
-                    prompt={zhiyingPrompt}
+                    pages={taskPages} prompt={zhiyingPrompt}
                     setPrompt={setZhiyingPrompt}
                     libraryUse={libraryUse}
                     onPromptPresetsChange={setZhiyingPresets}

@@ -1075,3 +1075,30 @@ body.wfa-dropdown-focus-active :is(
 .banana-settings-wrap .comfy-settings-wrap {
     padding: 0;
 }
+.banana-task-strip {
+    display: grid;
+    gap: 7px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--wf-border);
+    font-size: 12px;
+}
+.banana-task-tabs, .banana-task-source { display: flex; gap: 5px; align-items: center; }
+.banana-task-tabs { flex-wrap: wrap; }
+.banana-task-strip button {
+    border: 1px solid var(--wf-border);
+    border-radius: 5px;
+    background: var(--wf-field);
+    color: var(--wf-text);
+    padding: 5px 8px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.banana-task-strip button:disabled { cursor: default; opacity: .6; }
+.banana-task-tabs button[aria-pressed="true"] {
+    background: var(--wf-accent);
+    color: var(--wf-on-accent);
+    border-color: var(--wf-accent);
+}
+.banana-task-strip .banana-task-new { color: var(--wf-accent); }
+.banana-task-source span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wf-muted); }
+.banana-task-source button { color: var(--wf-muted); background: transparent; border: 0; }

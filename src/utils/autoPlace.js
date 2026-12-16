@@ -24,7 +24,7 @@ async function sessionToken(folderToken, fileName) {
 
 function normalizePlaceFailure(error) {
     const message = error?.message || error?.reason || String(error || "自动贴回失败");
-    const retryable = /cannot be placed|unavailable|busy|Camera Raw|modal|dialog/i.test(message);
+    const retryable = /cannot be placed|unavailable|busy|Camera Raw|modal|dialog|没有打开的 Photoshop 文档|无法激活回图文档/i.test(message);
     return {
         canRetry: retryable,
         reason: message,
@@ -70,6 +70,10 @@ async function placeFilesOneByOne({ docId, folderToken, files, placeOpts }) {
 async function placeSingleOrGroup({ docId, folderToken, files, groupName, placeOpts, groupEnabled = true }) {
     if (!files.length) return;
     if (files.length > 1 && groupEnabled === false) {
+        if (docId != null && placeOpts.fallbackToActive) {
+            await photoshop.commands.placeFilesIntoNewGroupInDocument(docId, folderToken, files, groupName, { ...placeOpts, ungrouped: true });
+            return;
+        }
         await placeFilesOneByOne({ docId, folderToken, files, placeOpts });
         return;
     }
@@ -101,6 +105,7 @@ export async function performAutoPlace(savedFileNames, groupName, savedBounds, f
 
     const files = names.map((fileName) => ({ fileName, bounds: savedBounds }));
     const placeOpts = { ...getPlaceEdgeFeatherOptsFromStorage(), useSavedPlaceContext: true };
+    if (options.fallbackToActive) placeOpts.fallbackToActive = true;
     try {
         await placeSingleOrGroup({
             docId: docId == null ? null : docId,

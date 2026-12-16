@@ -6,6 +6,7 @@ import { core, app } from "photoshop";
 import { usePersistedState } from "../hooks/usePersistedState.js";
 import { TextAssistant, TextChannelSettings, useTextChannel } from "./TextChannel.jsx";
 import { PromptRewrite } from "./PromptRewrite.jsx";
+import { TaskStrip } from "./TaskPages.jsx";
 import { isInWebView, photoshop, wfArtAssistantPeekUploadSessionRawBase64, wfArtAssistantReleaseUploadSession } from "../bridge/uxpBridge.js";
 import { captureAll, computeRhPlaceContextBoundsSync } from "../components/ImageUpload/captureUtils.js";
 import { useSquareSelectionWarning } from "../components/ImageUpload/SquareSelectionWarning.jsx";
@@ -152,26 +153,19 @@ function uploadFromCapture(capture, previous) {
         uploadWidth: capture.uploadWidth,
         uploadHeight: capture.uploadHeight,
         aspectRatio,
-        docId: capture?.docId ?? previous?.docId ?? null,
-        bounds: capture?.bounds ?? previous?.bounds ?? null,
+        docId: capture.docId ?? null,
+        docName: capture.docName || "",
+        bounds: capture.bounds ?? null,
     };
 }
 
 async function materializeUploadRecord(uploadRecord) {
     if (!uploadRecord?.uploadSessionId) return uploadRecord;
-    try {
-        const res = await wfArtAssistantPeekUploadSessionRawBase64(uploadRecord.uploadSessionId);
-        if (!res?.ok || !res.rawBase64) throw new Error(res?.message || "读取图片会话失败");
-        const base64 = String(res.rawBase64 || "");
-        return {
-            ...uploadRecord,
-            base64,
-            uploadSessionId: "",
-            uploadByteLength: uploadRecord.uploadByteLength || base64ByteLength(base64),
-        };
-    } finally {
-        await wfArtAssistantReleaseUploadSession(uploadRecord.uploadSessionId).catch(() => {});
-    }
+    const res = await wfArtAssistantPeekUploadSessionRawBase64(uploadRecord.uploadSessionId);
+    if (!res?.ok || !res.rawBase64) throw new Error(res?.message || "读取图片会话失败");
+    const base64 = String(res.rawBase64);
+    return { ...uploadRecord, base64, uploadSessionId: "",
+        uploadByteLength: uploadRecord.uploadByteLength || base64ByteLength(base64) };
 }
 
 function releaseUploadRecord(uploadRecord) {
@@ -565,7 +559,7 @@ function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) 
                 const platform = run.platform || "banana";
                 const own = platform === "banana";
                 const platformLabel = own ? "织影" : platform === "runninghub" ? "RunningHub" : "Comfy UI";
-                const name = own ? `${run.providerName || "织影"} · ${run.model || ""}` : run.presetName || run.workflowName || run.platform;
+                const name = own ? [run.taskLabel, run.providerName || "织影", run.model].filter(Boolean).join(" · ") : run.presetName || run.workflowName || run.platform;
                 const pending = run.placeStatus === "pending";
                 const submitTime = new Date(run.startTime);
                 const time = `${submitTime.getHours().toString().padStart(2, "0")}:${submitTime.getMinutes().toString().padStart(2, "0")}`;
@@ -575,10 +569,10 @@ function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) 
                 return <div key={run.id} className="rh-task-item">
                     <TaskPreviewThumb src={run.pendingUploads?.main?.previewBase64} title="查看任务大图" />
                     <div className="rh-task-status-wrapper"><div className={`rh-task-status ${run.status === "success" ? "success" : run.status === "running" ? "running" : run.status === "cancelled" ? "warning" : "error"}`} /></div>
-                    <div className="rh-task-info"><div className="rh-task-name">{name}</div><div className="rh-task-meta"><span className={`rh-task-platform-badge rh-task-platform-badge--${platform}`}>{platformLabel}</span><span className="rh-task-time">{time} 提交</span><span className="rh-task-duration">{duration}</span></div><div className="rh-task-progress">{formatRunStatus(run)}{batch && <span className="rh-task-stage" title={batch}>{batch}</span>}{run.stageText && <span className="rh-task-stage">{run.stageText}</span>}</div></div>
+                    <div className="rh-task-info"><div className="rh-task-name">{name}</div><div className="rh-task-meta"><span className={`rh-task-platform-badge rh-task-platform-badge--${platform}`}>{platformLabel}</span><span className="rh-task-time">{time} 提交</span><span className="rh-task-duration">{duration}</span></div><div className="rh-task-progress">{pending && own ? "等待贴回" : formatRunStatus(run)}{batch && <span className="rh-task-stage" title={batch}>{batch}</span>}{run.stageText && <span className="rh-task-stage">{run.stageText}</span>}</div></div>
                     <div className="rh-task-actions">
                         {own && run.svgFiles?.length > 0 && <button type="button" className="rh-task-retry" onClick={() => onOpenResultFolder(run.placeToken)} title={run.svgFiles.join("\n")}>SVG</button>}
-                        {pending && <button type="button" className="rh-task-retry" onClick={() => onRetryPlace?.(run.platform || "banana", run.id)} title="贴回图片">↗</button>}
+                        {pending && <button type="button" className="rh-task-retry" onClick={() => onRetryPlace?.(run.platform || "banana", run.id)} title={run.placeError || "贴回图片"}>↗</button>}
                         <button type="button" className="rh-task-close" onClick={() => onDismiss?.(run.platform || "banana", run.id)} title={run.status === "running" && run.platform !== "comfy" && run.platform !== "runninghub" ? "取消生成和重试" : "关闭任务"}>×</button>
                     </div>
                 </div>;
@@ -899,7 +893,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 : null}
         </div>
         <div className="rh-run-section">
-            <button type="button" className={`rh-run-btn ${state.submitting ? "running" : ""}`} disabled={state.submitting} onClick={actions.run}>
+            <button type="button" className={`rh-run-btn ${state.submitting ? "running" : ""}`} disabled={!!state.capturing || state.submitting} onClick={actions.run}>
                 {state.submitting ? <span className="rh-run-btn-spinner" /> : <PlayIcon />}
                 {state.submitting ? "正在提交..." : "开始运行"}
             </button>
@@ -913,11 +907,16 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
         </div>
         <div className={`wfa-card banana-capture-card ${captureOpen ? "" : "is-collapsed"}`}>
             <WorkspaceSectionHeader title="捕获图像" open={captureOpen} onToggle={() => setCaptureOpen(value => !value)}>
+                <button type="button" className={`banana-prompt-preset-btn ${state.pages.enabled ? "is-open" : ""}`}
+                    title="多任务草稿仅在本次会话保留，关闭后回到任务 1" aria-pressed={state.pages.enabled}
+                    disabled={!!state.capturing || state.submitting}
+                    onClick={() => { setCaptureOpen(true); state.pages.setEnabled(!state.pages.enabled); }}>多任务</button>
                 <button
                     type="button"
                     className={`banana-prompt-preset-btn banana-multi-image-btn ${state.multiImageMode ? "is-open" : ""}`}
                     title="多图模式"
                     aria-label="多图模式"
+                    disabled={!!state.capturing || state.submitting}
                     onClick={(event) => {
                         event.stopPropagation();
                         actions.setMultiImageMode(!state.multiImageMode);
@@ -927,6 +926,8 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 </button>
             </WorkspaceSectionHeader>
             <div className={`card-content ${captureOpen ? "" : "collapsed"}`}>
+                <TaskStrip pages={state.pages} locked={!!state.capturing || state.submitting} runs={state.taskRuns}
+                    main={state.pendingUpload} add={actions.addTask} remove={actions.removeTask} />
                 {nano3 && imageTool === "generate" && <p className="banana-background-help">有捕获图像时编辑图片，清空图像后可纯文字生图。</p>}
                 {state.multiImageMode ? (
                     <BananaMultiCapture
@@ -935,11 +936,11 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                         onCapture={actions.capture} onRemove={actions.removeCapture} onSwap={actions.swapCaptures}
                     />
                 ) : (
-                    <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing} onCapture={actions.capture} onClear={actions.clearCapture} />
+                    <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing || state.submitting} onCapture={actions.capture} onClear={actions.clearCapture} />
                 )}
                 {nano3 && imageTool === "mask" && <label className="banana-mask-input">
-                    <span>黑白 PNG 蒙版（白色为编辑区域）</span>
-                    <input aria-label="黑白 PNG 蒙版" type="file" accept="image/png,.png" onChange={event => actions.setMaskFile(event.target.files?.[0] || null)} />
+                    <span>黑白 PNG 蒙版（白色为编辑区域）{state.maskFile?.name}</span>
+                    <input key={state.pages.id} aria-label="黑白 PNG 蒙版" type="file" accept="image/png,.png" onChange={event => actions.setMaskFile(event.target.files?.[0] || null)} />
                 </label>}
             </div>
         </div>
@@ -1042,20 +1043,22 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
     </div>;
 }
 
-export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedSettings, onRunsChange, sharedTaskRuns, onDismissSharedRun, onRetrySharedPlace, onRegisterTaskActions, prompt, setPrompt, libraryUse, onPromptPresetsChange, personalLibrary, imageRequestRef }) {
+export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, sharedSettings, onRunsChange, sharedTaskRuns, onDismissSharedRun, onRetrySharedPlace, onRegisterTaskActions, prompt, setPrompt, libraryUse, onPromptPresetsChange, personalLibrary, imageRequestRef }) {
     const { pushStatus } = sharedSettings;
     const [page, setPage] = useState("home");
     const connection = useTextChannel();
     const [textSettings, setTextSettings] = useState(false);
     useEffect(() => { if (libraryUse) setPage("home"); }, [libraryUse]);
-    const [selectedProvider, setProvider] = usePersistedState("banana_provider", ZHIYING);
+    const [selectedProvider, setProvider] = pages.field("provider", usePersistedState("banana_provider", ZHIYING));
     const [builtInProfile, setBuiltInProfile] = usePersistedState("banana_zhiying_profile", EMPTY_PROFILE);
     const [savedProviders, setSavedProviders] = usePersistedState("banana_custom_providers", []);
     const saved = Array.isArray(savedProviders) ? savedProviders : [];
     const customProfiles = saved.some(item => item.id === LIBTV) ? saved : [LIBTV_PROFILE, ...saved];
     const activeCustom = customProfiles.find((item) => item.id === selectedProvider);
     const provider = activeCustom?.id || (selectedProvider === CUSTOM ? CUSTOM : ZHIYING);
-    const profile = provider === ZHIYING ? builtInProfile || EMPTY_PROFILE : activeCustom || EMPTY_PROFILE;
+    const account = provider === ZHIYING ? builtInProfile || EMPTY_PROFILE : activeCustom || EMPTY_PROFILE;
+    const choices = pages.current?.choices;
+    const profile = useMemo(() => choices ? { ...account, ...choices[provider] } : account, [account, choices, provider]);
     const supplierName = provider === ZHIYING ? "织影" : profile.name.trim() || "自定义";
     const providerOptions = [ZHIYING, ...customProfiles.map((item) => item.id)];
     const providerNames = Object.fromEntries([[ZHIYING, "织影"], ...customProfiles.map((item) => [item.id, item.name.trim() || "未命名供应商"])]);
@@ -1075,7 +1078,14 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             return profiles.map((item) => item.id === provider ? patch(item) : item);
         });
     };
-    const updateProfile = (field, value) => patchProfile(current => ({ ...current, [field]: value }));
+    const patchSelection = patch => {
+        if (!pages.current) return patchProfile(patch);
+        pages.updateField("choices", previous => {
+            const { model, imageOptionsByModel } = patch({ ...account, ...previous[provider] });
+            return { ...previous, [provider]: { model, imageOptionsByModel } };
+        });
+    };
+    const updateProfile = (field, value) => (field === "model" ? patchSelection : patchProfile)(current => ({ ...current, [field]: value }));
     const addProvider = () => {
         const id = "custom-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
         setSavedProviders((current) => [...(Array.isArray(current) ? current : []), { ...EMPTY_PROFILE, id, name: "自定义 " + (customProfiles.length + 1) }]);
@@ -1105,15 +1115,16 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
     const background = backgroundOptions.includes(imageChoice?.background) ? imageChoice.background : "auto";
     const transparentInputNeedsAlpha = seedreamNeedsAlphaInput(modelId);
     const captureFormat = background === "transparent" && transparentInputNeedsAlpha ? "png" : sharedSettings.uploadImageFormat;
-    const [maskFile, setMaskFile] = useState(null);
-    useEffect(() => { setMaskFile(null); }, [imageTool, modelId, provider]);
-    const setToolOption = (key, value) => patchProfile(current => ({
+    const [mask, setMask] = pages.field("mask", useState(null));
+    const maskFile = mask?.model === modelId && mask.provider === provider ? mask.file : null;
+    const setMaskFile = file => setMask(file ? { model: modelId, provider, file } : null);
+    const setToolOption = (key, value) => patchSelection(current => ({
         ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
             [modelId]: { ...current.imageOptionsByModel?.[modelId], [key]: value } },
     }));
     const setBackground = (value) => {
         if (!backgroundOptions.includes(value)) return;
-        patchProfile(current => ({
+        patchSelection(current => ({
             ...current,
             imageOptionsByModel: {
                 ...current.imageOptionsByModel,
@@ -1132,13 +1143,13 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         const choice = profile.protocol === OPENAI_IMAGES && !openAiSizeMode
             ? { [key]: value }
             : { size: imageSelection.size, aspectRatio: imageSelection.aspectRatio, [key]: value };
-        patchProfile(current => ({ ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
+        patchSelection(current => ({ ...current, imageOptionsByModel: { ...current.imageOptionsByModel,
             [modelId]: { ...current.imageOptionsByModel?.[modelId],
                 ...(profile.protocol === OPENAI_IMAGES && !openAiSizeMode ? { size: undefined, aspectRatio: undefined } : {}),
                 ...choice } } }));
     };
-    const [concurrency, setConcurrency] = usePersistedState("banana_concurrency", 1);
-    const [timeoutSec, setTimeoutSec] = usePersistedState("banana_timeout_sec", 600);
+    const [concurrency, setConcurrency] = pages.field("concurrency", usePersistedState("banana_concurrency", 1));
+    const [timeoutSec, setTimeoutSec] = pages.field("timeoutSec", usePersistedState("banana_timeout_sec", 600));
     const libtvOptions = profile.protocol === LIBTV ? optionsByModel?.[modelId] : undefined;
     const imageRequest = useMemo(() => ({
         model: modelId,
@@ -1160,13 +1171,23 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         return ids.includes(id) ? ids.filter(key => key !== id) : [id, ...ids];
     });
     const [promptHistory, setPromptHistory] = usePersistedState("banana_prompt_history", []);
-    const [pendingUpload, setPendingUpload] = usePersistedState("banana_pending_upload", null);
-    const [multiImageMode, setMultiImageMode] = usePersistedState("banana_multi_image_mode", false);
-    const [multiUploads, setMultiUploads] = usePersistedState("banana_multi_uploads", {});
+    const [pendingUpload, setPendingUpload] = pages.field("main", usePersistedState("banana_pending_upload", null));
+    const [multiImageMode, setMultiImageMode] = pages.field("multi", usePersistedState("banana_multi_image_mode", false));
+    const [multiUploads, setMultiUploads] = pages.field("refs", usePersistedState("banana_multi_uploads", {}));
+    const addTask = () => pages.add({
+        provider, multi: multiImageMode, concurrency, timeoutSec,
+        choices: Object.fromEntries([ [ZHIYING, builtInProfile || EMPTY_PROFILE], ...customProfiles.map(p => [p.id, p]) ]
+            .map(([id, p]) => [id, choices?.[id] || { model: p.model, imageOptionsByModel: p.imageOptionsByModel }])),
+    });
+    const removeTask = () => {
+        releaseUploadRecord(pendingUpload);
+        Object.values(multiUploads || {}).forEach(releaseUploadRecord);
+        pages.remove();
+    };
     const [runs, setRuns] = useState([]);
     const [capturing, setCapturing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
-    const [statusText, setStatusText] = useState("");
+    const [statusText, setStatusText] = pages.field("status", useState(""));
     const [probeResult, setProbeResult] = useState(null);
     const runControllers = useRef(new Map());
     const submitBusyRef = useRef(null);
@@ -1192,7 +1213,10 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         return () => clearInterval(id);
     }, []);
     useEffect(() => {
-        const id = setInterval(() => setRuns((items) => pruneCompletedRhRuns(items)), 15000);
+        const id = setInterval(() => setRuns((items) => {
+            const retained = new Set(pruneCompletedRhRuns(items));
+            return items.filter(item => item.placeStatus === "pending" || retained.has(item));
+        }), 15000);
         return () => clearInterval(id);
     }, []);
 
@@ -1322,7 +1346,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
 
     const enqueueAutoPlace = useCallback((savedFileNames, groupName, bounds, placeToken, docId, options = {}) => {
         const prev = autoPlaceQueueRef.current.catch(() => {});
-        const next = prev.then(() => performAutoPlace(savedFileNames, groupName, bounds, placeToken, docId, { force: true, group: options.group !== false }));
+        const next = prev.then(() => performAutoPlace(savedFileNames, groupName, bounds, placeToken, docId, { force: true, fallbackToActive: true, group: options.group !== false }));
         autoPlaceQueueRef.current = next.catch(() => {});
         return next;
     }, []);
@@ -1386,7 +1410,9 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
                 });
                 mask = { mimeType: "image/png", base64: stripBase64FromDataUrl(dataUrl) };
             }
-            imageEntries = await Promise.all(imageEntries.map(async (entry) => ({ ...entry, record: await materializeUploadRecord(entry.record) })));
+            const originals = imageEntries;
+            imageEntries = await Promise.all(originals.map(async (entry) => ({ ...entry, record: await materializeUploadRecord(entry.record) })));
+            originals.forEach(entry => releaseUploadRecord(entry.record));
             image = imageEntries.find((entry) => entry.key === BANANA_MAIN_IMAGE_SLOT)?.record;
             if (image !== pendingUpload) setPendingUpload(image || null);
             if (multiImageMode) {
@@ -1409,7 +1435,13 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         const requestImages = imageEntries.map((entry) => entry.record).filter((item) => item?.base64);
         const runId = `banana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const total = Math.max(1, Math.min(nano3 ? 4 : 8, Number(concurrency) || 1));
-        const placeContext = normalizePlaceContext({ docId: image?.docId, bounds: image?.bounds }) || await recordPlaceContext();
+        const firstImage = imageEntries[0]?.record;
+        const placeContext = firstImage?.docId != null
+            ? { docId: firstImage.docId, bounds: normalizePlaceContext(firstImage)?.bounds ?? null }
+            : await recordPlaceContext();
+        const workspaceId = pages.id;
+        const taskLabel = pages.enabled ? ["任务 " + workspaceId, firstImage?.docName].filter(Boolean).join(" · ") : "";
+        const groupName = taskLabel ? "织影生成 · 任务 " + workspaceId : "织影生成";
         const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, useReferences);
         const task = { ...imageRequest, prompt: promptSnapshot, background, backgrounds: modelImageOptions.backgrounds,
             modelImageOptions, size: imageSelection.size, aspectRatio: imageSelection.aspectRatio,
@@ -1420,7 +1452,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         runControllers.current.set(runId, controller);
         setSubmitting(true);
         setStatusText(total > 1 ? `并发执行中 0/${total}` : "正在提交");
-        setRuns((items) => [...items, { id: runId, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: total, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
+        setRuns((items) => [...items, { id: runId, workspaceId, taskLabel, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: total, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
         try {
             updateRun(runId, { stageText: `线路 ${runConfig.endpointLabel || runConfig.baseUrl}`, progress: 10 });
             const token = getEffectiveResultFolderToken(RESULT_WORKBENCH_BANANA);
@@ -1493,14 +1525,15 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             const saved = outputs.filter(file => !file.endsWith(".svg"));
             const autoReturn = readAutoReturnEnabled();
             const concurrentGroupOn = readConcurrentReturnGroupEnabled();
-            let placePatch = { placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: "织影生成", placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
+            let placePatch = { placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: groupName, placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
             if (autoReturn && saved.length) {
                 updateRun(runId, { stageText: "统一回传到 PS", progress: 95 });
-                try { await enqueueAutoPlace(saved, "织影生成", placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { group: total > 1 ? concurrentGroupOn : true }); }
+                try { await enqueueAutoPlace(saved, groupName, placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { group: total > 1 ? concurrentGroupOn : true }); }
                 catch (error) { placePatch = { ...placePatch, placeStatus: error?.canRetry ? "pending" : "failed", placeError: error?.reason || error?.message || String(error) }; }
             }
-            updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText: failed ? `完成 ${complete}/${total}，部分失败` : "已完成", completedAt: Date.now(), ...placePatch });
-            setStatusText(failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
+            const stageText = placePatch.placeError || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
+            updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText, completedAt: Date.now(), ...placePatch });
+            setStatusText(stageText);
             playSound({ fileName: readSuccessSoundFile(sharedSettings.successSoundFile) });
 
         } catch (error) {
@@ -1512,7 +1545,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             runControllers.current.delete(runId);
             releaseSubmitLock();
         }
-    }, [background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, googleSearch, imageRequest, imageSelection.size, imageSelection.aspectRatio, imageTool, maskFile, modelId, modelImageOptions, multiImageMode, multiUploads, nano3, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, thinkingLevel, tool, updateRun]);
+    }, [pages.id, pages.enabled, background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, googleSearch, imageRequest, imageSelection.size, imageSelection.aspectRatio, imageTool, maskFile, modelId, modelImageOptions, multiImageMode, multiUploads, nano3, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, thinkingLevel, tool, updateRun]);
 
     const dismiss = useCallback((id) => {
         runControllers.current.get(id)?.abort();
@@ -1523,7 +1556,7 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
         if (!run?.placeSavedFileNames?.length || !run.placeToken) return;
         try {
             await enqueueAutoPlace(run.placeSavedFileNames, run.placeGroupName || "织影生成", run.placeBounds, run.placeToken, run.placeDocId, { group: run.placeGroupEnabled !== false });
-            updateRun(id, { placeStatus: "placed", placeError: null });
+            updateRun(id, { placeStatus: "placed", placeError: null, stageText: "已贴回", completedAt: Date.now() });
             pushStatus("贴回成功", 2500);
         } catch (error) { updateRun(id, { placeError: error?.reason || error?.message || String(error) }); pushStatus(`贴回失败：${error?.reason || error?.message || error}`, 5000); }
     }, [enqueueAutoPlace, pushStatus, runs, updateRun]);
@@ -1541,15 +1574,15 @@ export function BananaShell({ activeProduct = "banana", onChangeProduct, sharedS
             await uxpShell.openPath(folder.nativePath);
         } catch (error) { pushStatus(error.message, 4000); }
     };
-    const state = { provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
+    const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
-    const actions = { setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
+    const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />
         <div className="banana-home-panel" style={{ display: isHome ? "flex" : "none", flex: "0 0 auto", minHeight: 0, flexDirection: "column" }}>
-            <BananaHome state={state} actions={actions} libraryUse={libraryUse} connection={connection}
+            <BananaHome key={pages.id} state={state} actions={actions} libraryUse={libraryUse} connection={connection}
                 textSettings={() => { setTextSettings(true); setPage("settings"); }} />
         </div>
         <div style={{ display: isHome ? "none" : "block", flex: 1, minHeight: 0 }}>
