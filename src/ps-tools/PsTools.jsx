@@ -34,7 +34,7 @@ export function PsTools({ active }) {
         <section className="wfa-ps-tools-card" aria-labelledby="wfa-ps-scripts-title">
             <div className="wfa-ps-tools-heading">
                 <h3 id="wfa-ps-scripts-title">脚本</h3>
-                <p>{connected ? "先在图层面板选中要处理的组。" : "请在 Photoshop 中打开 WF美工助手来运行脚本。"}</p>
+                <p>{connected ? "白底检验作用于整张图，其他脚本请先选中要处理的组。" : "请在 Photoshop 中打开 WF美工助手来运行脚本。"}</p>
             </div>
             <ul className="wfa-ps-tools-list">
                 {PS_SCRIPTS.map(script => <li key={script.id}>

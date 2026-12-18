@@ -8,7 +8,7 @@ export async function runPsScript({ id } = {}) {
     const script = PS_SCRIPTS.find(entry => entry.id === id);
     if (!script) throw Error("找不到所选 Photoshop 脚本。");
     if (running) throw Error("请先完成当前脚本。");
-    if (!app.documents.length) throw Error("请先打开 Photoshop 文档并选中图层组。");
+    if (!app.documents.length) throw Error("请先打开 Photoshop 文档。");
 
     running = true;
     try {
