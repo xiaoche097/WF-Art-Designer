@@ -71,6 +71,10 @@
 .wfa-retouch canvas.wfa-cloth-preview { cursor: crosshair; touch-action: none; }
 .wfa-cloth-tool > .wfa-retouch-actions > button { flex: 1 1 120px; min-height: 40px; }
 .wfa-cloth-tool > .wfa-retouch-primary { min-height: 40px; }
+.wfa-cloth-web-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.wfa-cloth-web-compare figure { margin: 0; min-width: 0; }
+.wfa-cloth-web-compare figcaption { margin-bottom: 6px; }
+.wfa-cloth-web-compare canvas { display: block; width: 100%; height: auto; }
 .wfa-cloth-sliders { min-inline-size: 0; margin: 0; padding: 4px 10px 7px; border: 1px solid var(--border-color, #42454a); border-radius: 6px; }
 .wfa-cloth-sliders legend { padding-inline: 4px; }
 .wfa-cloth-link { display: flex; align-items: center; gap: 6px; }

@@ -117,7 +117,7 @@ function ClothWorkspace({ frame }) {
 
     return <PreviewComparison before={{ data: pixels, width, height }} after={after}
         afterLabel="衣物美化后的图像" overlay={overlay} footer={<>
-            <span>预览 ${width} × ${height} · 写入原图尺寸 ${frame.originalWidth} × ${frame.originalHeight}</span>
+            <span>预览 {width} × {height} · 写入原图尺寸 {frame.originalWidth} × {frame.originalHeight}</span>
             <div>
                 <button type="button" onClick={() => send({ type: "clothPreview.cancel" })}>取消</button>
                 <button type="button" className="cloth-confirm" disabled={!hasClothEffect(settings, parts)}

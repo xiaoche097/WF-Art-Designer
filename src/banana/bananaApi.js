@@ -4,7 +4,8 @@ import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
 import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
 import { backgroundPrompt, imageBackgroundOptions, validateBinaryMask, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
-import { geminiSearchTools, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3Payload } from "./nanoBanana3.js";
+import { readLayerBundle } from "./layerBundle.js";
+import { isLayerPrompt, geminiSearchTools, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3Payload } from "./nanoBanana3.js";
 
 export const GEMINI_IMAGES = "gemini";
 export const OPENAI_IMAGES = "openai";
@@ -81,6 +82,7 @@ function bananaResponseError(response, payload, apiKey, { polling = false } = {}
 }
 
 function responseJson(response, apiKey, { polling = false } = {}) {
+    if (response.ok && response.bodyBase64) return { data: [{ b64_json: response.bodyBase64 }] };
     let json;
     try { json = JSON.parse(response?.body || ""); }
     catch { json = null; }
@@ -166,12 +168,13 @@ function bananaResultImages(json, readImages) {
     const { item } = imageTask(json);
     const direct = readImages(json);
     if (direct.length) return direct;
+    if (readImages === geminiResults && Array.isArray(json?.data)) return openAiResults(json);
     const result = item?.result;
     const nested = readImages(result || {});
     if (nested.length) return nested;
     const listed = openAiResults({ data: item?.results || result?.results });
     if (listed.length) return listed;
-    const url = item?.image_url ?? result?.url ?? result?.image_url;
+    const url = item?.zip_url ?? result?.zip_url ?? item?.image_url ?? result?.url ?? result?.image_url;
     return /^https?:\/\//i.test(url || "") ? [url] : [];
 }
 
@@ -334,6 +337,11 @@ export async function runBananaImage(config, task, imageOrImages) {
     if (isNanoBanana3(normalizedTask.model) && images.length !== inputs.length) {
         throw Object.assign(Error("参考图数据为空，请重新捕获图片"), { retryable: false });
     }
+    const layered = isLayerPrompt(normalizedTask);
+    if (layered) {
+        if (!images.length) throw Object.assign(Error("分层 SVG 需要先捕获图像"), { retryable: false });
+        normalizedTask.background = "auto";
+    }
     const companion = checked.protocol === OPENAI_IMAGES && needsNanoBanana3NativeApi(task);
     const nativeTool = (checked.protocol === GEMINI_IMAGES || companion) && isNanoBanana3(task.model) ? task.imageTool : null;
     const background = nativeTool === "cutout" ? "transparent"
@@ -359,6 +367,7 @@ export async function runBananaImage(config, task, imageOrImages) {
         if (background === "transparent" || companion) error.retryable = false;
         throw error;
     }
+    if (layered) return readLayerBundle(result, task.signal);
     if (nativeTool === "svg" && !result.some(url => url.startsWith("data:image/svg+xml;base64,"))) {
         throw Object.assign(Error("供应商未返回可编辑的 SVG 文件"), { retryable: false });
     }

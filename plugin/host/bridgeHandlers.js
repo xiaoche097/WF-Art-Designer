@@ -347,7 +347,7 @@ async function placeInTargetDocument(batchPlay, docId, options, place) {
 }
 
 async function wfArtAssistantPlaceSessionToken(batchPlay, fileSessionToken) {
-    await batchPlay([
+    const [reply] = await batchPlay([
         {
             _obj: "placeEvent",
             null: { _path: fileSessionToken, _kind: "local" },
@@ -355,6 +355,7 @@ async function wfArtAssistantPlaceSessionToken(batchPlay, fileSessionToken) {
             offset: { _obj: "offset", horizontal: { _unit: "pixelsUnit", _value: 0 }, vertical: { _unit: "pixelsUnit", _value: 0 } },
         },
     ], { synchronousExecution: false });
+    if (reply?._obj === "error") throw Error(reply.message || "图片置入失败");
 }
 
 async function wfArtAssistantTokenForNamedFolderEntry(storageFs, folder, fileName, logTag) {
@@ -501,11 +502,47 @@ async function wfArtAssistantPlaceDocumentSnapshotAsLayer({ activeDoc, batchPlay
     }
 }
 
+async function readLayerCanvas(batchPlay) {
+    const [info] = await batchPlay([{
+        _obj: "get", _target: [{ _property: "smartObjectMore" }, { _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+    }], {});
+    const quad = info?.smartObjectMore?.transform;
+    const canvas = quad && wfArtAssistantSelectionBoundsFromRect({
+        left: quad[0], top: quad[1], right: quad[4], bottom: quad[5],
+    });
+    if (!canvas) throw Error("无法获取分层画布尺寸，请检查置入的智能对象");
+    return canvas;
+}
+
+async function fitLayerCanvas(batchPlay, targetBounds) {
+    const fit = wfArtAssistantBuildFitTransform(await readLayerCanvas(batchPlay), targetBounds);
+    if (!fit) throw Error("分层目标区域无效");
+    const [result] = await batchPlay([fit], {});
+    if (result?._obj === "error") throw Error(result.message || "图层缩放失败");
+    // Photoshop scales around visible pixels. Recenter the full canvas after scaling.
+    const placed = await readLayerCanvas(batchPlay);
+    const dx = targetBounds.centerX - placed.centerX;
+    const dy = targetBounds.centerY - placed.centerY;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+    fit.width._value = fit.height._value = 100;
+    fit.offset.horizontal._value = dx;
+    fit.offset.vertical._value = dy;
+    const [moved] = await batchPlay([fit], {});
+    if (moved?._obj === "error") throw Error(moved.message || "图层对齐失败");
+}
+
 async function wfArtAssistantPlaceFolderImageIntoGroup({ storageFs, folder, fileName, batchPlay, doc, group, ElementPlacement, targetBounds, placeOpts, warnings, logTag }) {
     const token = await wfArtAssistantTokenForNamedFolderEntry(storageFs, folder, fileName, logTag);
+    if (!token && placeOpts?.layered) throw Error("找不到分层回图文件");
     if (!token) return;
     await wfArtAssistantClearSelectionBeforePlace(batchPlay, logTag);
     await wfArtAssistantPlaceSessionToken(batchPlay, token);
+    if (placeOpts?.layered) {
+        await fitLayerCanvas(batchPlay, targetBounds);
+        const layer = doc.activeLayers[0];
+        if (group && layer.parent?.id !== group.id) await layer.move(group, ElementPlacement.PLACEINSIDE);
+        return;
+    }
     if (targetBounds) await wfArtAssistantFitPlacedLayerIntoBounds(batchPlay, targetBounds, logTag);
     if (doc && targetBounds) {
         const placed = await finalizePlaceWithOptionalEdgeFeather(photoshop, { batchPlay, activeDoc: doc, selBounds: targetBounds, placeOpts });
@@ -1212,9 +1249,9 @@ function wfArtAssistantFetchController(timeoutMs) {
 }
 
 async function wfArtAssistantReadFetchResponse(resp, returnBinary, strictBody = false) {
-    if (returnBinary) {
+    if (returnBinary || resp.ok && /^application\/(?:x-)?zip/i.test(resp.headers?.get?.("content-type") || "")) {
         const bytes = new Uint8Array(await resp.arrayBuffer().catch(() => new ArrayBuffer(0)));
-        const binary = typeof TextDecoder !== "undefined" ? new TextDecoder("latin1").decode(bytes) : _uint8ToBinaryFallback(bytes);
+        const binary = _uint8ToBinaryFallback(bytes);
         return {
             ok: resp.ok,
             status: resp.status,

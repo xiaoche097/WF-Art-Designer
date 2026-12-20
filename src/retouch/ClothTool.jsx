@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../bridge/uxpBridge.js";
 import { buildToneBands, combineToneBands, renderTone } from "../../plugin/host/retouch/clothTone.js";
+import { insideGarment, resizeMask } from "../../plugin/host/retouch/clothComposite.js";
 import { findClothes } from "./clothMask.js";
 import { ClothSliders, DEFAULT_CLOTH_SETTINGS, getClothParts, hasClothEffect } from "./ClothSliders.jsx";
 import { ClothFinishing } from "./ClothFinishing.jsx";
@@ -15,7 +16,25 @@ function encode(bytes) {
     return btoa(chunks.join(""));
 }
 
-function Preview({ frame, pixels, overlay, interactive, handlers }) {
+async function readWebPhoto(file) {
+    const image = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    function readFrame(edge) {
+        const scale = Math.min(1, edge / Math.max(image.width, image.height));
+        const width = canvas.width = Math.max(1, Math.round(image.width * scale));
+        const height = canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        context.drawImage(image, 0, 0, width, height);
+        return { width, height, pixels: context.getImageData(0, 0, width, height).data };
+    }
+    try {
+        const analysis = readFrame(640);
+        const frame = Math.max(image.width, image.height) > 640 ? readFrame(960) : analysis;
+        return { frame, analysis };
+    } finally { image.close(); }
+}
+
+function Preview({ frame, pixels, overlay, interactive, handlers, label = "衣物美化预览" }) {
     const canvas = useRef(null);
     useEffect(() => {
         const context = canvas.current.getContext("2d");
@@ -34,7 +53,7 @@ function Preview({ frame, pixels, overlay, interactive, handlers }) {
     }, [frame, pixels, overlay]);
     return <canvas ref={canvas} width={frame.width} height={frame.height}
         className={interactive ? "wfa-cloth-preview" : undefined}
-        aria-label="衣物美化预览" {...(interactive ? handlers : {})} />;
+        aria-label={label} {...(interactive ? handlers : {})} />;
 }
 
 function brushAt(mask, source, point, radius, add) {
@@ -67,6 +86,7 @@ export function ClothTool({ connected }) {
     const [draft, setDraft] = useState(null);
     const stroke = useRef(null);
     const pending = useRef(false);
+    const webFile = useRef(null);
 
     const mask = draft || edit?.mask;
     const parts = useMemo(() => getClothParts(edit?.mask, edit?.regions), [edit]);
@@ -134,7 +154,7 @@ export function ClothTool({ connected }) {
             if (!next.limit.some(Boolean)) throw Error("当前选区太细，无法在预览中分析。请框选更完整的布面。");
             setSource({ ...next, approvedClothing: next.limit, regions: null });
             setEdit({ mask: next.limit, regions: null });
-            setSettings(previous => ({ ...DEFAULT_CLOTH_SETTINGS, fine: previous.fine, coarse: previous.coarse, reconstruct: true }));
+            setSettings(previous => ({ ...DEFAULT_CLOTH_SETTINGS, fine: previous.fine, coarse: previous.coarse, deep: previous.deep }));
             notify(null);
             return;
         }
@@ -164,10 +184,34 @@ export function ClothTool({ connected }) {
     }
 
     function chooseImage() {
+        if (!connected) { webFile.current.click(); return; }
         run("打开图片…", async () => {
             const opened = await invoke("cloth.openImage");
             if (!opened) { notify(null); return; }
             await readPhoto(opened);
+        });
+    }
+
+    function readBrowserImage(event) {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (!file) return;
+        run("正在识别衣物…", async () => {
+            setSource(null);
+            resetEdits();
+            const { frame, analysis } = await readWebPhoto(file);
+            const { width, height } = analysis;
+            const limit = Uint8Array.from({ length: width * height }, (_, p) => analysis.pixels[p * 4 + 3]);
+            setSource({ frame });
+            const detected = await findClothes(analysis, limit, false);
+            if (!detected) throw Error("未识别到可靠的衣物。请试用一张衣物和人物清晰可见的照片。");
+            const resize = values => resizeMask(values, width, height, frame.width, frame.height);
+            const approvedClothing = resize(insideGarment(detected.mask, detected.regions, width, height));
+            if (!approvedClothing.some(Boolean)) throw Error("没有检测到可安全修饰的衣物范围。");
+            const regions = resize(detected.regions);
+            setSource({ frame, approvedClothing, regions });
+            setEdit({ mask: approvedClothing, regions });
+            notify(null);
         });
     }
 
@@ -273,14 +317,16 @@ export function ClothTool({ connected }) {
     return <section className="wfa-retouch-card wfa-cloth-tool" aria-busy={busy}>
         <div className="wfa-retouch-heading">
             <h2>衣物美化</h2>
-            {source && <button type="button" aria-pressed={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>
+            {connected && source && <button type="button" aria-pressed={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>
                 {showOriginal ? "看效果" : "看原图"}
             </button>}
         </div>
         <div className="wfa-retouch-actions">
-            <button type="button" disabled={!connected || busy} onClick={chooseImage}>导入图片</button>
-            <button type="button" disabled={!connected || busy} onClick={() => readCurrent()}>读取当前文档</button>
-            <button type="button" disabled={!connected || busy} onClick={() => readCurrent(true)}>选区去褶</button>
+            <button type="button" disabled={busy} onClick={chooseImage}>导入图片</button>
+            {connected ? <>
+                <button type="button" disabled={busy} onClick={() => readCurrent()}>读取当前文档</button>
+                <button type="button" disabled={busy} onClick={() => readCurrent(true)}>选区去褶</button>
+            </> : <input ref={webFile} type="file" accept="image/*" hidden onChange={readBrowserImage} />}
         </div>
         {source && <>
             <ClothSliders settings={settings} parts={parts} disabled={!edit || busy || applied}
@@ -288,13 +334,13 @@ export function ClothTool({ connected }) {
                     setSettings(next);
                     setShowOriginal(false);
                 }} />
-            <div className="wfa-retouch-actions">
+            {connected && <div className="wfa-retouch-actions">
                 <button type="button" disabled={blocked} onClick={openPreview}>打开大图预览</button>
                 <button type="button" className="wfa-retouch-primary" disabled={blocked || !canWrite}
                     onClick={() => run("正在写入衣物美化图层…", () => writeLayer(getRequest()))}>
                     {applied ? "已生成图层" : "生成图层到 Photoshop"}
                 </button>
-            </div>
+            </div>}
             <div className="wfa-retouch-actions">
                 {edit && <button type="button" aria-pressed={showMask} onClick={() => setShowMask(value => !value)}>
                     {source.fromPhotoshop ? (showMask ? "隐藏选区" : "查看选区")
@@ -314,13 +360,21 @@ export function ClothTool({ connected }) {
                 <button type="button" disabled={busy || Boolean(draft) || !past.length} onClick={undo}>撤销</button>
                 <button type="button" disabled={busy || Boolean(draft) || !future.length} onClick={redo}>重做</button>
             </div>}
-            <Preview frame={source.frame} pixels={pixels} overlay={showMask && mask}
-                interactive={Boolean(brush && !applied)} handlers={handlers} />
-            {!!source.approvedClothing && !source.fromPhotoshop && <ClothFinishing key={source.id} source={source} mask={edit?.mask} settings={settings}
-                disabled={busy || applied} onWrite={(candidate, area, scope, options) =>
+            {!!source.approvedClothing && !source.fromPhotoshop && <ClothFinishing key={source.id} source={source}
+                mask={edit?.mask} settings={settings} disabled={busy || applied || Boolean(draft)}
+                onWrite={connected ? (candidate, area, scope, options) =>
                     run("正在写入局部修复图层…", () => writeLayer({
                         id: source.id, mask: encode(area), generated: encode(candidate), scope, settings, ...options,
-                    }))} />}
+                    })) : undefined} />}
+            {connected ? <Preview frame={source.frame} pixels={pixels} overlay={showMask && mask}
+                interactive={Boolean(brush && !applied)} handlers={handlers} /> :
+                <div className="wfa-cloth-web-compare">
+                    <figure><figcaption>原图</figcaption><Preview frame={source.frame} pixels={source.frame.pixels} label="衣物美化原图" /></figure>
+                    <figure><figcaption>{showMask ? "衣物识别范围" : "去褶效果"}</figcaption>
+                        <Preview frame={source.frame} pixels={showMask ? source.frame.pixels : pixels} overlay={showMask && mask}
+                            label="衣物美化效果" interactive={Boolean(brush)} handlers={handlers} />
+                    </figure>
+                </div>}
             {!applied && <details className="wfa-cloth-advanced" onToggle={event => {
                 if (!event.currentTarget.open) setBrush(null);
             }}>

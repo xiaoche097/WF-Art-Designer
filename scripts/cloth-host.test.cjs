@@ -242,6 +242,33 @@ test("wrinkle correction separates print contrast from same-color shading", () =
     assert.ok(result[crease + 4 * width] - result[crease] >= 3, "weave contrast should remain visible");
 });
 
+test("deep repair lifts a dark trough without altering print, weave or disabled regions", () => {
+    const width = 480, height = 160;
+    const mask = new Uint8Array(width * height).fill(255);
+    const regions = new Uint8Array(mask.length);
+    const pixels = new Uint8Array(mask.length * 4);
+    for (let p = 0; p < mask.length; p++) {
+        const x = p % width, y = Math.floor(p / width);
+        regions[p] = y < 80 ? 1 : 2;
+        const fold = 82 * Math.exp(-((x - 225) ** 2) / 64);
+        const v = x < 120 ? (Math.floor(x / 12) % 2 ? 25 : 192)
+            : Math.round(190 - fold + 3 * (y % 2) - 54 * Math.tanh((x - 360) / 12));
+        pixels.set([v, v, v, 255], p * 4);
+    }
+    const bands = buildToneBands(pixels, mask, width, height, regions, true);
+    const settings = { fine: 100, coarse: 100, lowerCoarse: 0 };
+    const render = deep => renderTone(pixels, width, height,
+        combineToneBands(bands, { ...settings, deep }, regions), width, height, mask, 100);
+    const off = render(0), on = render(100);
+    const center = (40 * width + 225) * 4;
+    assert.ok(on[center] > off[center] + 15);
+    assert.ok(on[center] <= 248);
+    assert.ok(on[center + width * 4] - on[center] >= 2);
+    for (let p = 0; p < mask.length; p++) {
+        if (regions[p] === 2 || p % width < 110 || p % width > 300) assert.equal(on[p * 4], off[p * 4]);
+    }
+});
+
 test("directional correction treats folds beside an occlusion without flattening form lighting", () => {
     const width = 420, height = 280;
     const mask = new Uint8Array(width * height);
@@ -395,6 +422,35 @@ test("AI relief uses the clean candidate's fold lighting and retains original fa
     }
 });
 
+test("AI relief transfers broad crease recovery while compensating each garment's exposure", () => {
+    const width = 360, height = 220;
+    const original = new Uint8Array(width * height * 4);
+    const candidate = new Uint8Array(original.length);
+    const mask = new Uint8Array(width * height).fill(255);
+    const labels = new Uint8Array(mask.length);
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        const lower = y >= height / 2;
+        const tone = lower ? 85 : 158;
+        const cast = x < 66 ? -30 : 0;
+        const crease = Math.round(23 * Math.exp(-((x - 177) ** 2) / 630));
+        const input = tone + cast - crease;
+        const cleaned = tone + cast + (lower ? -9 : 12);
+        labels[p] = lower ? 2 : 1;
+        original.set([input, input, input, 255], p * 4);
+        candidate.set([cleaned, cleaned, cleaned, 255], p * 4);
+    }
+    const field = buildGarmentRelief(original, candidate, mask, width, height, labels);
+    const result = renderTone(original, width, height, field, width, height, mask, 100);
+    const at = (x, y) => (y * width + x) * 4;
+    for (const y of [58, 161]) {
+        const tone = y < height / 2 ? 158 : 85;
+        assert.ok(Math.abs(result[at(177, y)] - tone) <= 4);
+        assert.equal(result[at(65, y)], original[at(65, y)]);
+        assert.equal(result[at(67, y)], original[at(67, y)]);
+        assert.equal(result[at(312, y)], original[at(312, y)]);
+    }
+});
+
 test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", async () => {
     const resultLayers = [];
     const transactions = [];
@@ -534,6 +590,8 @@ test("P0/P1 bridge offsets, soft mask, result layer and stale snapshot guard", a
     const strongSettings = { ...settings, reconstruct: true };
     assert.equal(host.getPreview({ id: strong.id, fromPhotoshop: true, settings: strongSettings }).settings.reconstruct, true);
     assert.throws(() => host.validateSettings({ ...settings, reconstruct: "true" }), /强去褶/);
+    assert.throws(() => host.validateSettings({ ...strongSettings, deep: 101 }), /强度/);
+    assert.equal(host.validateSettings({ ...strongSettings, deep: 80 }).deep, 80);
     await host.apply({ id: strong.id, fromPhotoshop: true, settings: strongSettings });
     assert.equal(resultLayers.at(-1).name, "衣物美化 · 强去褶 · 细褶 100 粗褶 80");
     const separated = await host.read({ docId: copy.docId, layerId: target.id });

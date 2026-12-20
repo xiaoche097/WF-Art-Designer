@@ -106,6 +106,7 @@ export async function performAutoPlace(savedFileNames, groupName, savedBounds, f
     const files = names.map((fileName) => ({ fileName, bounds: savedBounds }));
     const placeOpts = { ...getPlaceEdgeFeatherOptsFromStorage(), useSavedPlaceContext: true };
     if (options.fallbackToActive) placeOpts.fallbackToActive = true;
+    if (options.layered) placeOpts.layered = true;
     try {
         await placeSingleOrGroup({
             docId: docId == null ? null : docId,

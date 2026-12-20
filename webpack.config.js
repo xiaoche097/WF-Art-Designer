@@ -99,7 +99,11 @@ const hostConfig = {
 
 const appConfig = {
     name: "app",
-    entry: { app: "./src/appWebView.jsx", "cloth-preview": "./src/retouch/clothPreviewPage.jsx" },
+    entry: {
+        app: "./src/appWebView.jsx",
+        // The host inlines the dialog bundle, so there is no script URL to infer.
+        "cloth-preview": { import: "./src/retouch/clothPreviewPage.jsx", publicPath: "" },
+    },
     output: {
         path: path.resolve(__dirname, "dist"),
         filename: "[name].js",

@@ -982,16 +982,19 @@ function RhSettingsPlaceholder({
 export function RunninghubShell({ isActiveProduct = true, browserPreview = false }) {
     const { pushStatus } = useStatus();
     const [activeProduct, setActiveProduct] = usePersistedState("wfa_active_product", "runninghub");
+    const [showClothLink, setShowClothLink] = useState(() => browserPreview &&
+        new URLSearchParams(window.location.search).get("tool") === "cloth");
     const taskPages = useTaskPages();
     const [zhiyingPrompt, setZhiyingPrompt] = taskPages.field("prompt", usePersistedState("banana_prompt", ""));
     const zhiyingImageRequestRef = useRef(null);
     const [libraryUse, setLibraryUse] = useState(0);
     const [zhiyingPresets, setZhiyingPresets] = useState([]);
     const [personalLibrary, setPersonalLibrary] = usePersistedState("wfa_prompt_library_v1", []);
-    const storedProduct = activeProduct === "forge" ? "retouch" : activeProduct;
+    const storedProduct = showClothLink || activeProduct === "forge" ? "retouch" : activeProduct;
     const activeProductMode = PRODUCT_MODE_ORDER.find(({ id }) => id === storedProduct)?.id ?? "runninghub";
     const changeProduct = useCallback((mode) => {
         const next = PRODUCT_MODE_ORDER.find(({ id }) => id === mode) ?? PRODUCT_MODE_ORDER[0];
+        setShowClothLink(false);
         requestCloseRhAppDropdowns();
         setActiveProduct(next.id);
         pushStatus(`已切换到${next.title}`, 2500);
@@ -1347,7 +1350,7 @@ export function RunninghubShell({ isActiveProduct = true, browserPreview = false
                 <CreativeCenter onSend={useLibraryText} imageRequestRef={zhiyingImageRequestRef} />
             </div>
             <div className="wfa-workspace" hidden={activeProductMode !== "retouch"}>
-                <RetouchShell />
+                <RetouchShell initialTool={showClothLink ? "cloth" : "recolor"} />
             </div>
             <div className="wfa-workspace banana-product-panel" style={{ display: activeProductMode === "banana" ? "flex" : "none", flex: "0 0 auto", minHeight: 0, flexDirection: "column" }}>
                 <BananaShell

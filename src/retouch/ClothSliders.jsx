@@ -1,7 +1,7 @@
 import React from "react";
 import { hasToneEffect, isLower } from "../../plugin/host/retouch/clothTone.js";
 
-export const DEFAULT_CLOTH_SETTINGS = { upper: 100, lower: 100, fine: 45, coarse: 55 };
+export const DEFAULT_CLOTH_SETTINGS = { upper: 100, lower: 100, fine: 100, coarse: 100, deep: 80, reconstruct: true };
 
 export function getClothParts(mask, regions) {
     const parts = { upper: false, lower: false, dress: false };
@@ -35,6 +35,13 @@ export function ClothSliders({ settings, onChange, disabled, parts }) {
                 onChange={event => onChange({ ...settings, reconstruct: event.currentTarget.checked })} />
             强去褶
         </label>
+        {settings.reconstruct && <label className="wfa-cloth-strength">
+            <span>深褶修复 <output>{settings.deep ?? 0}%</output></span>
+            <input aria-label="深褶修复" type="range" min="0" max="100" value={settings.deep ?? 0}
+                disabled={disabled || !((top && settings.coarse) || (parts.lower && (settings.lowerCoarse ?? settings.coarse)))}
+                onChange={event => onChange({ ...settings, deep: Number(event.currentTarget.value) })} />
+            <small>配合粗褶提亮深折痕，百褶或抽褶款建议调低。</small>
+        </label>}
         {top && parts.lower && <label className="wfa-cloth-link">
             <input type="checkbox" checked={!separate} disabled={disabled} onChange={event => {
                 if (event.currentTarget.checked) {

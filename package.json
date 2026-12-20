@@ -1,7 +1,7 @@
 {
   "name": "wf-art-assistant",
   "private": true,
-  "version": "2.4.60",
+  "version": "2.4.62",
   "displayName": "WF美工助手",
   "description": "WF美工助手 Photoshop UXP panel for RunningHub repair, local cache, decoding, and return-image workflows.",
   "author": "WF美工助手",
@@ -67,6 +67,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "ag-psd": "34.2.3",
+    "fflate": "0.8.2",
     "jimp": "^1.6.0",
     "marked": "^17.0.5",
     "onnxruntime-web": "1.22.0",

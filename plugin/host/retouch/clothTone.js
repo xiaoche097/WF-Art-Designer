@@ -71,7 +71,106 @@ function buildToneBands(rgba, mask, width, height, regions, reconstruct = false,
     }
     finishFineFolds(rgba, mask, width, height, regions, bands);
     preserveFormLighting(rgba, mask, width, height, regions, bands);
+    bands.deep = measureDeepFolds(rgba, mask, width, height, regions, bands);
+    // Taper inside the garment, never expand its mask onto skin or background.
+    const radius = Math.round(Math.max(width, height) * .012);
+    const coverage = boxBlur(Float32Array.from(mask, v => v ? 1 : 0), width, height, radius);
+    for (let p = 0; p < mask.length; p++) {
+        const t = Math.max(0, Math.min(1, (coverage[p] - .49) / .51));
+        const weight = .12 + .88 * t * t * (3 - 2 * t);
+        bands.fine[p] *= weight;
+        bands.coarse[p] *= weight;
+        bands.deep[p] *= weight;
+    }
     return bands;
+}
+
+// Estimate the missing light between two shoulders of the same fabric.
+// Work on low-frequency luminance, leaving weave in the source pixels.
+function measureDeepFolds(rgba, mask, width, height, regions, bands) {
+    const edge = Math.max(width, height);
+    const radius = Math.max(1, Math.round(edge * .0015));
+    const light = new Float32Array(mask.length);
+    const blocked = new Float32Array(mask.length);
+    for (let p = 0; p < mask.length; p++) {
+        light[p] = luminance(rgba, p * 4);
+        if (!mask[p] || rgba[p * 4 + 3] !== 255 || (regions &&
+            ((p % width && regions[p] !== regions[p - 1]) || (p >= width && regions[p] !== regions[p - width])))) blocked[p] = 1;
+        if (bands.hardEdges[p]) {
+            for (const q of [p - 1, p - width]) {
+                if (q < 0 || (q === p - 1 && p % width === 0)) continue;
+                const i = p * 4, j = q * 4;
+                const green = rgba[i + 1] - rgba[j + 1];
+                if (Math.abs(light[p] - light[q]) > 82 || Math.abs(rgba[i] - rgba[j] - green) > 20 ||
+                    Math.abs(rgba[i + 2] - rgba[j + 2] - green) > 20) blocked[p] = blocked[q] = 1;
+            }
+        }
+    }
+    const surface = boxBlur(light, width, height, radius);
+    const barrier = boxBlur(blocked, width, height, radius);
+    const relief = new Float32Array(mask.length);
+    const steps = Math.max(2, Math.round(edge * .0035));
+    const axes = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+        if (barrier[p] > .0001 || surface[p] > 242) continue;
+        const i = p * 4;
+        let best = 0;
+        for (const [dx, dy] of axes) {
+            const stride = dx + dy * width;
+            const reach = Math.min(dx ? Math.min(x, width - 1 - x) : Infinity,
+                dy ? Math.min(y, height - 1 - y) : Infinity);
+            const step = dx && dy ? Math.max(1, Math.round(steps * .707)) : steps;
+            let left = 0, right = 0, jumpLeft = 0, jumpRight = 0;
+            for (let k = 1; k <= 12 && k * step <= reach; k++) {
+                const a = p - k * step * stride, b = p + k * step * stride;
+                if (barrier[a] > .0001 || barrier[b] > .0001 ||
+                    regions && (regions[a] !== regions[p] || regions[b] !== regions[p])) break;
+                const l = surface[a] - surface[p], r = surface[b] - surface[p];
+                // Stop at a second valley (parallel pleats) or across a cast shadow.
+                if (l < left - 10 || r < right - 10 || Math.min(l, r) < -12) break;
+                for (let n = 0; n < step; n++) {
+                    const u = a + n * stride, v = b - n * stride;
+                    jumpLeft = Math.max(jumpLeft, light[u] - light[u + stride]);
+                    jumpRight = Math.max(jumpRight, light[v] - light[v - stride]);
+                }
+                left = Math.max(left, l);
+                right = Math.max(right, r);
+                const depth = Math.min(l, r);
+                if (depth < 6 || depth <= best || (jumpLeft > .72 * l && jumpRight > .72 * r)) continue;
+                const contrast = Math.abs(l - r);
+                const chroma = Math.max(
+                    Math.abs(rgba[a * 4] - rgba[a * 4 + 1] - rgba[i] + rgba[i + 1]),
+                    Math.abs(rgba[b * 4] - rgba[b * 4 + 1] - rgba[i] + rgba[i + 1]),
+                    Math.abs(rgba[a * 4 + 2] - rgba[a * 4 + 1] - rgba[i + 2] + rgba[i + 1]),
+                    Math.abs(rgba[b * 4 + 2] - rgba[b * 4 + 1] - rgba[i + 2] + rgba[i + 1]));
+                const confidence = Math.max(0, Math.min(1, (36 - chroma) / 20)) * Math.min(1, (depth - 6) / 9) *
+                    Math.max(0, 1 - contrast / (4 * depth + 15));
+                best = Math.max(best, depth * confidence);
+            }
+        }
+        // Only fill the deficit remaining after the normal two-band correction.
+        const existing = Math.max(0, bands.fine[p] + bands.coarse[p]);
+        relief[p] = Math.max(0, Math.min(72, best * .92) - existing);
+    }
+    // Regress the correction on local tone to follow narrow folds without
+    // spreading the lift onto the brighter fabric bordering each crease.
+    const span = Math.max(3, Math.round(edge * .006));
+    const mean = values => boxBlur(values, width, height, span);
+    const mu = mean(surface), offset = mean(relief);
+    const variance = mean(surface.map(v => v * v));
+    const slope = mean(surface.map((v, p) => v * relief[p]));
+    for (let p = 0; p < mask.length; p++) {
+        const covariance = slope[p] - mu[p] * offset[p];
+        slope[p] = Math.max(-.9, Math.min(0, covariance / (Math.max(0, variance[p] - mu[p] ** 2) + 18)));
+        offset[p] -= slope[p] * mu[p];
+    }
+    const gain = mean(slope), softened = mean(offset);
+    const nearby = boxBlur(relief, width, height, radius);
+    for (let p = 0; p < mask.length; p++) {
+        softened[p] = barrier[p] > .0001 ? 0 :
+            Math.max(0, Math.min(nearby[p] * 1.4, 72, softened[p] + gain[p] * surface[p]));
+    }
+    return softened;
 }
 
 function preserveFormLighting(rgba, mask, width, height, regions, bands) {
@@ -96,7 +195,7 @@ function preserveFormLighting(rgba, mask, width, height, regions, bands) {
     const weave = repeatedTexture(light, surface, mask, width, height, directions);
     const radius = Math.max(6, edge * .051);
     const fineDrift = smoothTone(bands.fine, width, height, horizontal, vertical, radius);
-    const coarseDrift = smoothTone(bands.coarse, width, height, horizontal, vertical, radius);
+    const fineRelief = fitFineRelief(light, width, height, horizontal, vertical);
     const ramp = new Float32Array(mask.length);
     const localLight = new Float32Array(mask.length);
     const valley = new Float32Array(mask.length);
@@ -143,21 +242,39 @@ function preserveFormLighting(rgba, mask, width, height, regions, bands) {
     const creaseGuard = smoothTone(localLight, width, height, horizontal, vertical, Math.max(2, edge * .009));
     const reflections = smoothTone(highlight, width, height, horizontal, vertical, Math.max(2, edge * .009));
     const fabric = smoothTone(surface, width, height, horizontal, vertical, Math.max(5, edge * .038));
+    // Separate local relief from the slower change in the garment's form.
+    // Smoothing the correction on the same fabric keeps adjoining pixels consistent.
+    const residual = Float32Array.from(surface, (value, p) => fabric[p] - value);
+    const creaseRelief = smoothTone(residual, width, height, horizontal, vertical, Math.max(3, edge * .01));
+    const formRelief = smoothTone(residual, width, height, horizontal, vertical, Math.max(4, edge * .034));
+    const creaseActivity = smoothTone(Float32Array.from(residual, (value, p) => Math.abs(value - creaseRelief[p])),
+        width, height, horizontal, vertical, Math.max(3, edge * .02));
     for (let p = 0; p < mask.length; p++) {
         if (!mask[p] || edges[p]) continue;
         const lightConfidence = creaseGuard[p];
         const stableLight = Math.min(1, spread[p] * 3.3) * (.45 + .55 * lightConfidence);
         // Remove broad exposure drift from the final correction, after the
         // fine and coarse passes have accumulated. Never invert a correction.
-        const fine = bands.fine[p], coarse = bands.coarse[p];
+        const fine = bands.fine[p];
         const fineOffset = Math.min(Math.abs(fine), Math.max(0, Math.sign(fine) * fineDrift[p]));
-        const coarseOffset = Math.min(Math.abs(coarse), Math.max(0, Math.sign(coarse) * coarseDrift[p]));
-        const fineDelta = (fine - Math.sign(fine) * .27 * lightConfidence * fineOffset) * (1 - .99 * stableLight);
-        const coarseDelta = (coarse - Math.sign(coarse) * .56 * lightConfidence * coarseOffset) * (1 - .99 * stableLight);
-        const observed = fabric[p] - surface[p];
+        const lightingWeight = 1 - .99 * stableLight;
+        const measuredFine = (fine - Math.sign(fine) * .64 * lightConfidence * fineOffset) * .76;
+        const amount = Math.abs(fineRelief[p]);
+        // Fine ripples need a stronger response than already prominent ridges,
+        // where extrapolating past the reconstructed surface would invert the fold.
+        const gain = 1.95 - 1.07 * Math.min(1, Math.max(0, (amount - 1.3) / 4.6));
+        const fittedFine = Math.max(-17, Math.min(21, fineRelief[p] * gain));
+        const fineConfidence = .25 + Math.min(.75, amount / 4);
+        const fineDelta = (.25 * measuredFine + .75 * fittedFine) * fineConfidence * (1 - .76 * stableLight);
+        const localRelief = creaseRelief[p] - formRelief[p];
+        const activity = Math.min(1, Math.max(0, (creaseActivity[p] - .55) / 2.3));
+        const formWeight = Math.max(.42, 1 - .95 * (1 - activity) * lightConfidence);
+        // Lift recessed creases more than we lower the neighboring highlights.
+        const reliefGain = localRelief > 0 ? 1.45 : .75;
+        const coarseDelta = Math.max(-19, Math.min(24, localRelief * 2.6 * reliefGain)) * lightingWeight * formWeight;
+        const observed = residual[p];
         const combined = fineDelta + coarseDelta;
-        // When both bands address the same fold, cap their combined
-        // correction so sharpening in the opposite direction cannot undo it.
+        // Limit the coarse correction where both bands already address the same fold.
         const agreement = Math.min(Math.abs(fineDelta), Math.abs(coarseDelta));
         const measuredDepth = combined > 0 && observed > 2 ? valley[p] * (1 - stableLight) : 0;
         const correctionLimit = 2 + Math.abs(observed) * 1.27 + measuredDepth * 1.3;
@@ -166,10 +283,31 @@ function preserveFormLighting(rgba, mask, width, height, regions, bands) {
             : 1;
         const textureProtection = weave[p] * (1 - Math.min(1, valley[p] / 8) * .85);
         const highlightProtection = 1 - .83 * Math.max(highlight[p], reflections[p]);
-        bands.fine[p] = fineDelta * limit * (1 - .8 * textureProtection) * (fineDelta < 0 ? highlightProtection : 1);
+        // The coarse limit comes from a broader tone band and does not describe small ripples.
+        bands.fine[p] = fineDelta * (1 - .8 * textureProtection) * (fineDelta < 0 ? .46 + .54 * highlightProtection : 1);
         bands.coarse[p] = coarseDelta * limit * (1 - .31 * textureProtection) *
             (coarseDelta < 0 ? highlightProtection : 1);
     }
+}
+
+function fitFineRelief(brightness, width, height, horizontal, vertical) {
+    const edge = Math.max(width, height);
+    const fabric = smoothTone(brightness, width, height, horizontal, vertical, Math.max(1.2, edge * .0019));
+    const light = smoothTone(fabric, width, height, horizontal, vertical, Math.max(3, edge * .032));
+    const neighborhood = Math.max(3, edge * .026);
+    const average = values => smoothTone(values, width, height, horizontal, vertical, neighborhood);
+    // Fit a local linear relationship to the body's illumination. The original
+    // microtexture remains in the source pixels when this relief is applied.
+    const meanLight = average(light);
+    const meanFabric = average(fabric);
+    const lightSquared = average(light.map(value => value ** 2));
+    const lightFabric = average(light.map((value, p) => value * fabric[p]));
+    const slope = meanLight.map((value, p) =>
+        (lightFabric[p] - value * meanFabric[p]) / (.8 + Math.max(0, lightSquared[p] - value ** 2)));
+    const intercept = meanFabric.map((value, p) => value - slope[p] * meanLight[p]);
+    const slopeMean = average(slope);
+    const interceptMean = average(intercept);
+    return fabric.map((value, p) => slopeMean[p] * light[p] + interceptMean[p] - value);
 }
 
 function repeatedTexture(light, surface, mask, width, height, directions) {
@@ -235,7 +373,11 @@ function finishFineFolds(rgba, mask, width, height, regions, bands) {
     // Keep the large-scale illumination as the guide and fit the remaining fabric relief.
     const shape = smoothTone(base, width, height, horizontal, vertical, Math.max(6, edge * .085));
     const gap = Float32Array.from(base, (value, p) => value - shape[p]);
-    const activity = smoothTone(Float32Array.from(gap, Math.abs), width, height, horizontal, vertical, Math.max(3, edge * .011));
+    const broadGap = smoothTone(gap, width, height, horizontal, vertical, Math.max(3, edge * .018));
+    // A smooth drape can have a large residual without containing fine wrinkles.
+    // Require nearby relief at a finer scale before finishing those areas.
+    const fineActivity = Float32Array.from(gap, (delta, p) => Math.abs(delta - broadGap[p]));
+    const activity = smoothTone(fineActivity, width, height, horizontal, vertical, Math.max(3, edge * .011));
     const reliability = gap.map((delta, p) => mask[p] && !boundaries[p] ? 1 / (1 + (delta / 3.5) ** 2) : 0);
     const smoothed = fitFabricResidual(gap, reliability, horizontal, vertical, width, height, Math.max(3, edge * .039) ** 2);
     const initial = Float32Array.from(bands.fine, (value, p) => Math.abs(value + bands.coarse[p]));
@@ -258,7 +400,7 @@ function finishFineFolds(rgba, mask, width, height, regions, bands) {
         if (!mask[p] || boundaries[p] || bands.hardEdges[p]) continue;
         const strength = Math.max(initial[p], busyArea[p]);
         const room = Math.max(0, Math.min(1, (18 - strength) / 11));
-        const nearby = Math.max(0, Math.min(1, (activity[p] - .22) / 2.0));
+        const nearby = Math.max(0, Math.min(1, (activity[p] - .5) / 1.75));
         const guard = Math.max(0, 1 - density[p] * 2);
         const correction = smoothed[p] - gap[p];
         const feather = Math.min(1, distance[p] * 2 / maxRange);
@@ -361,13 +503,13 @@ function analyzeToneBands(rgba, mask, width, height, regions, reconstruct, selec
         const fabricWeight = 1 - Math.min(.78, edgeDensity[p] * 8);
         const narrowFold = detail[p] - texture[p];
         const broadFold = broad[p] - detail[p];
-        const broadOnly = fine[p] * coarse[p] > 0
-            ? Math.sign(coarse[p]) * Math.max(0, Math.abs(coarse[p]) - Math.abs(fine[p])) : coarse[p];
         if (reconstruct) {
             const protection = hardEdges[p] ? 0 : fabricWeight ** 2;
             fine[p] = protection * reconstructFold(narrowFold, fine[p], 30, selected);
-            coarse[p] = protection * reconstructFold(broadFold, broadOnly, 38, selected);
+            coarse[p] = protection * reconstructFold(broadFold, coarse[p], 38, selected);
         } else {
+            const broadOnly = fine[p] * coarse[p] > 0
+                ? Math.sign(coarse[p]) * Math.max(0, Math.abs(coarse[p]) - Math.abs(fine[p])) : coarse[p];
             fine[p] = fabricWeight * foldCorrection(narrowFold, fine[p], .68, .4, 24);
             coarse[p] = fabricWeight * foldCorrection(broadFold, broadOnly, .37, .22, 26);
         }
@@ -418,8 +560,9 @@ function measureFolds({ texture, detail, horizontal, vertical, width, height, re
             if (Math.abs(narrow) > Math.abs(fine[p])) fine[p] = narrow;
             const middle = medium ? pairedContrast(detail, p, step, left, right, medium, .34) : 0;
             const corner = nearby ? pairedContrast(detail, p, step, left, right, nearby, .34) : 0;
-            const inner = Math.abs(corner) > Math.abs(middle) ? corner : middle;
-            const fold = Math.abs(inner) > Math.abs(broad) ? inner : broad;
+            // The nearest matching flanks describe the crease itself. Wider
+            // samples may reach the garment's underlying bend or lighting.
+            const fold = corner || middle || broad;
             if (Math.abs(fold) > Math.abs(coarse[p])) coarse[p] = fold;
         }
     }
@@ -507,6 +650,7 @@ function buildGarmentRelief(original, candidate, mask, width, height, regions) {
     }
     const usable = mask.map((weight, p) => candidate[p * 4 + 3] === 255 && original[p * 4 + 3] === 255 ? weight : 0);
     const brightness = new Float32Array(mask.length);
+    const rebuiltBrightness = new Float32Array(mask.length);
     const delta = new Float32Array(mask.length);
     const hardEdges = new Float32Array(mask.length);
     const horizontal = new Float32Array(mask.length);
@@ -515,25 +659,100 @@ function buildGarmentRelief(original, candidate, mask, width, height, regions) {
         if (!usable[p]) continue;
         const i = p * 4;
         brightness[p] = luminance(original, i);
-        delta[p] = Math.max(-54, Math.min(54, luminance(candidate, i) - brightness[p]));
+        rebuiltBrightness[p] = luminance(candidate, i);
+        delta[p] = Math.max(-54, Math.min(54, rebuiltBrightness[p] - brightness[p]));
     }
     for (let y = 0, p = 0; y < height; y++) {
         for (let x = 0; x < width; x++, p++) {
             if (!usable[p]) continue;
-            if (x) horizontal[p] = toneAffinity(p, p - 1, original, usable, brightness, regions, hardEdges);
-            if (y) vertical[p] = toneAffinity(p, p - width, original, usable, brightness, regions, hardEdges);
+            if (x) {
+                horizontal[p] = toneAffinity(p, p - 1, original, usable, brightness, regions, hardEdges);
+                toneAffinity(p, p - 1, candidate, usable, rebuiltBrightness, regions, hardEdges);
+            }
+            if (y) {
+                vertical[p] = toneAffinity(p, p - width, original, usable, brightness, regions, hardEdges);
+                toneAffinity(p, p - width, candidate, usable, rebuiltBrightness, regions, hardEdges);
+            }
         }
     }
     const edge = Math.max(width, height);
-    const density = boxBlur(hardEdges, width, height, Math.max(2, Math.round(edge * .012)));
-    const surface = smoothTone(delta, width, height, horizontal, vertical, Math.max(2.2, edge * .0045));
+    const density = boxBlur(hardEdges, width, height, Math.max(2, Math.round(edge * .009)));
+    const surface = smoothTone(delta, width, height, horizontal, vertical, Math.max(1.5, edge * .002));
+    const quietLight = smoothTone(brightness, width, height, horizontal, vertical, Math.max(4, edge * .026));
     const illumination = smoothTone(surface, width, height, horizontal, vertical, Math.max(4, edge * .062));
+    // Estimate the candidate's exposure shift from quiet pixels in each garment.
+    // This keeps broader crease corrections that a local high-pass would remove.
+    const histograms = [new Uint32Array(109), new Uint32Array(109)];
+    const counts = [0, 0];
     for (let p = 0; p < mask.length; p++) {
-        // Keep the original microtexture, large-scale light and sharp structural edges.
-        const protection = !usable[p] || hardEdges[p] ? 0 : Math.max(0, 1 - density[p] * 10);
-        delta[p] = protection * Math.max(-42, Math.min(42, surface[p] - illumination[p]));
+        if (usable[p] < 192 || hardEdges[p] || Math.abs(brightness[p] - quietLight[p]) > 2.4) continue;
+        const group = Number(isLower(regions?.[p]));
+        histograms[group][Math.round(surface[p]) + 54]++;
+        counts[group]++;
+    }
+    const exposure = histograms.map((histogram, group) => {
+        if (counts[group] < 16) return null;
+        let count = 0;
+        for (let i = 0; i < histogram.length; i++) {
+            count += histogram[i];
+            if (count * 2 >= counts[group]) return i - 54;
+        }
+        return null;
+    });
+    for (let p = 0; p < mask.length; p++) {
+        if (!usable[p] || hardEdges[p]) { delta[p] = 0; continue; }
+        const protection = Math.max(0, 1 - density[p] * 7);
+        const bias = exposure[Number(isLower(regions?.[p]))] ?? illumination[p];
+        delta[p] = protection * Math.max(-42, Math.min(42, surface[p] - bias));
+    }
+    if (delta.some(value => Math.abs(value) > .55)) {
+        finishReconstructedCreases(brightness, delta, usable, width, height, regions, horizontal, vertical, hardEdges, density);
     }
     return delta;
+}
+
+function finishReconstructedCreases(brightness, delta, mask, width, height, regions, horizontal, vertical, hardEdges, density) {
+    const edge = Math.max(width, height);
+    const sourceFine = fitFineRelief(brightness, width, height, horizontal, vertical);
+    const supplied = [0, 0];
+    const original = [0, 0];
+    for (let p = 0; p < mask.length; p++) {
+        if (mask[p] < 192 || hardEdges[p]) continue;
+        const group = Number(isLower(regions?.[p]));
+        supplied[group] += Math.abs(delta[p]);
+        original[group] += Math.abs(sourceFine[p]);
+    }
+    const finishWeight = original.map((energy, group) =>
+        Math.min(1, Math.max(0, (.32 - supplied[group] / Math.max(1, energy)) / .18)));
+    if (!finishWeight.some(Boolean)) return;
+
+    const corrected = brightness.map((value, p) => value + delta[p]);
+    const remaining = fitFineRelief(corrected, width, height, horizontal, vertical);
+    const modelActivity = smoothTone(delta.map(Math.abs), width, height, horizontal, vertical, Math.max(3, edge * .022));
+    const narrow = Math.max(3, edge * .01);
+    const context = Math.max(4, edge * .016);
+    const sourceBase = smoothTone(brightness, width, height, horizontal, vertical, narrow);
+    const correctedBase = smoothTone(corrected, width, height, horizontal, vertical, narrow);
+    const shortDetail = brightness.map((value, p) => value - sourceBase[p]);
+    const overlap = smoothTone(shortDetail.map((value, p) => value * (corrected[p] - correctedBase[p])),
+        width, height, horizontal, vertical, context);
+    const energy = smoothTone(shortDetail.map(value => value ** 2), width, height, horizontal, vertical, context);
+    const grainBase = smoothTone(brightness, width, height, horizontal, vertical, Math.max(2, edge * .004));
+    const weave = repeatedTexture(brightness, grainBase, mask, width, height, [[1, 0], [0, 1], [1, 1], [-1, 1]]);
+    for (let p = 0; p < mask.length; p++) {
+        if (!mask[p] || hardEdges[p]) continue;
+        // Only finish ripples that still follow the original crease and are
+        // inside a patch the candidate has actually retouched.
+        const persistence = overlap[p] / Math.max(1, energy[p]);
+        const aligned = Math.sign(sourceFine[p]) * remaining[p] / Math.max(1.2, Math.abs(sourceFine[p]));
+        const matched = Math.min(1, Math.max(0, (aligned - .34) / .55));
+        const stillVisible = Math.min(1, Math.max(0, (persistence - .43) / .30));
+        const processed = Math.min(1, Math.max(0, (modelActivity[p] - .8) / 2));
+        const weight = finishWeight[Number(isLower(regions?.[p]))] * matched * stillVisible * processed;
+        const protection = (1 - .9 * weave[p]) * Math.max(0, 1 - density[p] * 7);
+        const detail = Math.max(-9, Math.min(10, remaining[p] * 1.22));
+        delta[p] = Math.max(-42, Math.min(42, delta[p] + detail * protection * weight));
+    }
 }
 
 function hasToneEffect(settings, lower) {
@@ -551,8 +770,9 @@ function combineToneBands(bands, settings, regions) {
         const bottom = isLower(regions?.[p]);
         const fine = bottom ? lowerFine : settings.fine;
         const coarse = bottom ? lowerCoarse : settings.coarse;
+        const deep = settings.deep && bands.deep ? bands.deep[p] * settings.deep * coarse / 10000 : 0;
         result[p] = (bottom ? lower : upper) *
-            Math.max(-48, Math.min(48, (bands.fine[p] * fine + bands.coarse[p] * coarse) / 100));
+            (Math.max(-48, Math.min(48, (bands.fine[p] * fine + bands.coarse[p] * coarse) / 100)) + deep);
     }
     return result;
 }

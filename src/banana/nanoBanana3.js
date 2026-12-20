@@ -1,6 +1,10 @@
 export const NANO_BANANA_3_ID = "gemini-nano-banana-3";
 export const isNanoBanana3 = model => /^(?:gemini-)?nano-banana-3(?:-preview)?$/i.test(String(model || "").trim().split("/").at(-1));
 
+export const LAYER_PROMPT = "分层svg";
+export const isLayerPrompt = task => isNanoBanana3(task.model) &&
+    (!task.imageTool || task.imageTool === "generate") && /^分层\s*svg$/i.test(String(task.prompt || "").trim());
+
 export const IMAGE_TOOL_LABELS = {
     generate: "生图 / 编辑", mask: "蒙版编辑", upscale: "直接超分", svg: "分层 SVG",
     cutout: "对象抠图", layers: "导出 PNG 图层", segments: "实例分割图", depth: "深度图", normals: "表面法线图",

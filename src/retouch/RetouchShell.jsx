@@ -449,8 +449,8 @@ function QualityCheck({ connected }) {
     </section>;
 }
 
-export function RetouchShell() {
-    const [tool, setTool] = useState("recolor");
+export function RetouchShell({ initialTool = "recolor" }) {
+    const [tool, setTool] = useState(initialTool);
     const connected = isInWebView();
     return <div className="wfa-retouch">
         <WorkspaceHeader title="精修工具" />
@@ -460,7 +460,7 @@ export function RetouchShell() {
             <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>衣物美化</button>
             <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>自动推边</button>
         </nav>
-        {!connected && <p className="wfa-retouch-notice">网页可查看界面与导入参考图。读取、调整及质检文档需在 Photoshop 面板中完成。</p>}
+        {!connected && tool !== "cloth" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
         <div hidden={tool !== "quality"}><QualityCheck connected={connected} /></div>
         <div hidden={tool !== "cloth"}><ClothTool connected={connected} /></div>

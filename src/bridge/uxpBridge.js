@@ -316,7 +316,7 @@ async function fetchDirect(url, opts = {}) {
             ...(opts.redirect === "error" ? { redirect: "error" } : {}),
             ...(controller ? { signal: controller.signal } : {}),
         });
-        if (opts.returnBinary) {
+        if (opts.returnBinary || response.ok && /^application\/(?:x-)?zip/i.test(response.headers?.get?.("content-type") || "")) {
             const bytes = new Uint8Array(await response.arrayBuffer());
             return {
                 ok: response.ok,

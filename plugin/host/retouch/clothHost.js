@@ -272,15 +272,16 @@ function protectedMask(source, mask, scope) {
 
 function validateSettings(settings) {
     if (!settings) throw Error("缺少衣物美化设置");
-    const { upper = 100, lower = 100, fine, coarse, lowerFine, lowerCoarse, reconstruct } = settings;
+    const { upper = 100, lower = 100, fine, coarse, lowerFine, lowerCoarse, reconstruct, deep } = settings;
     const separate = lowerFine !== undefined || lowerCoarse !== undefined;
     const values = separate ? [upper, lower, fine, coarse, lowerFine, lowerCoarse] : [upper, lower, fine, coarse];
+    if (deep !== undefined) values.push(deep);
     if (!values.every(value => Number.isInteger(value) && value >= 0 && value <= 100)) {
         throw Error("衣物美化强度必须为 0 到 100");
     }
     if (reconstruct !== undefined && typeof reconstruct !== "boolean") throw Error("无效的强去褶设置");
     return { upper, lower, fine, coarse, ...(separate ? { lowerFine, lowerCoarse } : {}),
-        ...(reconstruct ? { reconstruct: true } : {}) };
+        ...(deep !== undefined ? { deep } : {}), ...(reconstruct ? { reconstruct: true } : {}) };
 }
 
 function detailedPreview(source, previewMask = null) {
@@ -389,7 +390,9 @@ async function apply({ id, mask, regions, fromPhotoshop, strength, settings, sco
             pixelData = renderTone(rgba, width, height, field, preview.w, preview.h, outputMask, strength, false);
         }
         if (retouch && pixelData.every((value, index) => value === rgba[index])) throw Error("当前区域或强度没有可见变化，请调整强度或蒙版");
-        const title = controls?.reconstruct ? "衣物美化 · 强去褶" : "衣物美化";
+        const title = controls?.reconstruct
+            ? "衣物美化 · 强去褶" + (controls.deep && (controls.coarse || controls.lowerCoarse) ? " · 深褶 " + controls.deep : "")
+            : "衣物美化";
         const name = pattern ? "衣片印花重构" : generated ? (garmentRelief ? "衣物去褶重建 · AI" : scope === "shoes" ? "鞋面修复 · AI" : "衣物精修 · AI")
             : controls?.lowerFine !== undefined ? `${title} · 上 ${controls.fine}/${controls.coarse} · 下 ${controls.lowerFine}/${controls.lowerCoarse}`
             : controls ? `${title} · 细褶 ${controls.fine} 粗褶 ${controls.coarse}`
