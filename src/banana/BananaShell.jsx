@@ -7,7 +7,7 @@ import { usePersistedState } from "../hooks/usePersistedState.js";
 import { TextAssistant, TextChannelSettings, useTextChannel } from "./TextChannel.jsx";
 import { PromptRewrite } from "./PromptRewrite.jsx";
 import { TaskStrip } from "./TaskPages.jsx";
-import { isInWebView, photoshop, wfArtAssistantPeekUploadSessionRawBase64, wfArtAssistantReleaseUploadSession } from "../bridge/uxpBridge.js";
+import { invoke, isInWebView, photoshop, wfArtAssistantPeekUploadSessionRawBase64, wfArtAssistantReleaseUploadSession } from "../bridge/uxpBridge.js";
 import { captureAll, computeRhPlaceContextBoundsSync } from "../components/ImageUpload/captureUtils.js";
 import { useSquareSelectionWarning } from "../components/ImageUpload/SquareSelectionWarning.jsx";
 import { CustomSelect } from "../components/CustomSelect.jsx";
@@ -19,6 +19,7 @@ import { normalizeRhImageLongEdgeMax } from "../runninghub/rhImageLongEdge.js";
 import { RH_PS_CAPTURE_JPEG_QUALITY, base64ByteLength, normalizeRhUploadImageFormat, rhCaptureFileName, stripBase64FromDataUrl } from "../runninghub/ui/wfaRhWorkPanelLogic.js";
 import { RESULT_WORKBENCH_BANANA, getEffectiveResultFolderToken } from "../utils/resultFolderTokens.js";
 import { getTempResultFolder, saveImageWithBounds } from "../utils/imageSaver.js";
+import { readLayerBundle } from "./layerBundle.js";
 import { performAutoPlace } from "../utils/autoPlace.js";
 import { notifyResultFilesChanged } from "../utils/resultFilesSync.js";
 import { playSound, playSoundFail } from "../utils/playSound.js";
@@ -294,6 +295,7 @@ function bananaPromptWithImageLabels(prompt, entries, multiImageMode) {
 }
 
 function formatRunStatus(run) {
+    if (run.status === "success" && (run.layered || run.singleLayerResult) && !run.placeError) return run.stageText;
     if (run.status === "success") return run.failedCount ? `完成 ${run.doneCount}/${run.total}，失败 ${run.failedCount}` : "已完成";
     if (run.status === "cancelled") return "已取消";
     if (run.status === "error") return "失败";
@@ -837,7 +839,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                         {BACKGROUND_LABELS[mode]}
                     </button>) : <small>{activeModel ? "当前模型或线路不支持" : "请选择支持的模型"}</small>}
                 </div>}
-                {state.layeredPrompt && <p className="banana-background-help">仅使用图 1，每次返回一组 PNG 底图和透明前景。</p>}
+                {state.layeredPrompt && <p className="banana-background-help">仅使用图 1。优先贴回分层结果，线路只返回单图时会保留该图。</p>}
                 {state.background === "transparent" && state.transparentInputNeedsAlpha &&
                     <p className="banana-background-help">Seedream 5.0 透明模式需要一张带透明区域的 PNG，请隐藏底图后捕获。</p>}
                 {!state.layeredPrompt && <Stepper label={nano3 ? "生成数量" : "并发"} value={state.concurrency} min={1} max={nano3 ? 4 : 8} onChange={actions.setConcurrency} />}
@@ -898,10 +900,14 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 : null}
         </div>
         <div className="rh-run-section">
-            <button type="button" className={`rh-run-btn ${state.submitting ? "running" : ""}`} disabled={!!state.capturing || state.submitting} onClick={actions.run}>
+            <button type="button" className={`rh-run-btn ${state.submitting ? "running" : ""}`} disabled={!!state.capturing || state.submitting} onClick={() => actions.run()}>
                 {state.submitting ? <span className="rh-run-btn-spinner" /> : <PlayIcon />}
                 {state.submitting ? "正在提交..." : "开始运行"}
             </button>
+            {state.layeredPrompt && <button type="button" className="banana-prompt-preset-btn"
+                disabled={!!state.capturing || state.submitting || !isInWebView()}
+                title="从本机 ZIP 贴回图 1 所在文档，无需重新生成"
+                onClick={() => actions.run("zip")}>导入分层 ZIP · 不消耗额度</button>}
             <div className="rh-upload-status-bar banana-status-bar">
                 <div className="rh-status-text banana-status-line" title={`${state.statusText || "就绪"} 当前线路：${state.endpointLabel}`}>
                     <span role="status">{state.statusText || "就绪"}</span>
@@ -1357,13 +1363,14 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         return next;
     }, []);
 
-    const run = useCallback(async () => {
+    const run = useCallback(async mode => {
+        const local = mode === "zip" && layeredPrompt;
         const model = modelId;
         if ((!nano3 || imageTool === "generate" || imageTool === "mask") && !prompt.trim()) return pushStatus("请填写提示词", 3500);
         if (imageTool === "mask" && !maskFile) return pushStatus("请先选取黑白 PNG 蒙版", 3500);
         if (!model) return pushStatus("请先填写或选择图像模型", 3500);
         let runConfig;
-        try { runConfig = resolveBananaRunConfig(config); }
+        try { runConfig = local ? { endpointLabel: "本地 ZIP" } : resolveBananaRunConfig(config); }
         catch (error) { return pushStatus(error.message, 3500); }
         if (capturing || submitBusyRef.current) return;
         if (runConfig.protocol === LIBTV && 1 + bananaImageEntries(null, multiUploads, multiImageMode).length > LIBTV_REFERENCE_LIMIT) {
@@ -1380,7 +1387,18 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         submitBusyRef.current = submitLock;
         setSubmitting(true);
         let image = pendingUpload;
-        const requireCapture = layeredPrompt || !nano3 || tool.input;
+        let archive;
+        if (local) {
+            try {
+                archive = await invoke("storage.getFileForOpening", ["zip"]);
+                if (!archive) { releaseSubmitLock(); return; }
+                if (!archive.base64) throw Error("文件为空");
+            } catch (error) {
+                releaseSubmitLock();
+                return pushStatus("读取 ZIP 失败：" + error.message, 5000);
+            }
+        }
+        const requireCapture = !local && (layeredPrompt || !nano3 || tool.input);
         if (requireCapture && !image?.base64 && !image?.uploadSessionId) {
             const okay = await confirmCaptureSelection({ mode: "canvas", clearCapture, requireSelection: true });
             if (!okay) {
@@ -1406,33 +1424,35 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         const useReferences = !layeredPrompt && multiImageMode && (!nano3 || imageTool === "generate" || imageTool === "mask" || imageTool === "svg");
         let imageEntries = bananaImageEntries(image, multiUploads, useReferences);
         let mask;
-        try {
-            if (imageTool === "mask") {
-                const dataUrl = await new Promise((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result);
-                    reader.onerror = () => reject(Error("无法读取蒙版文件"));
-                    reader.readAsDataURL(maskFile);
-                });
-                mask = { mimeType: "image/png", base64: stripBase64FromDataUrl(dataUrl) };
+        if (!local) {
+            try {
+                if (imageTool === "mask") {
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = () => reject(Error("无法读取蒙版文件"));
+                        reader.readAsDataURL(maskFile);
+                    });
+                    mask = { mimeType: "image/png", base64: stripBase64FromDataUrl(dataUrl) };
+                }
+                const originals = imageEntries;
+                imageEntries = await Promise.all(originals.map(async (entry) => ({ ...entry, record: await materializeUploadRecord(entry.record) })));
+                originals.forEach(entry => releaseUploadRecord(entry.record));
+                image = imageEntries.find((entry) => entry.key === BANANA_MAIN_IMAGE_SLOT)?.record;
+                if (image !== pendingUpload) setPendingUpload(image || null);
+                if (multiImageMode) {
+                    setMultiUploads((current) => {
+                        const next = { ...(current || {}) };
+                        for (const entry of imageEntries) {
+                            if (entry.key !== BANANA_MAIN_IMAGE_SLOT) next[entry.key] = entry.record;
+                        }
+                        return next;
+                    });
+                }
+            } catch (error) {
+                releaseSubmitLock();
+                return pushStatus(`图像编码失败：${error?.message || error}`, 5000);
             }
-            const originals = imageEntries;
-            imageEntries = await Promise.all(originals.map(async (entry) => ({ ...entry, record: await materializeUploadRecord(entry.record) })));
-            originals.forEach(entry => releaseUploadRecord(entry.record));
-            image = imageEntries.find((entry) => entry.key === BANANA_MAIN_IMAGE_SLOT)?.record;
-            if (image !== pendingUpload) setPendingUpload(image || null);
-            if (multiImageMode) {
-                setMultiUploads((current) => {
-                    const next = { ...(current || {}) };
-                    for (const entry of imageEntries) {
-                        if (entry.key !== BANANA_MAIN_IMAGE_SLOT) next[entry.key] = entry.record;
-                    }
-                    return next;
-                });
-            }
-        } catch (error) {
-            releaseSubmitLock();
-            return pushStatus(`图像编码失败：${error?.message || error}`, 5000);
         }
         if (requireCapture && !image?.base64) {
             releaseSubmitLock();
@@ -1447,18 +1467,18 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             : await recordPlaceContext();
         const workspaceId = pages.id;
         const taskLabel = pages.enabled ? ["任务 " + workspaceId, firstImage?.docName].filter(Boolean).join(" · ") : "";
-        const groupName = layeredPrompt ? "分层 SVG" + (pages.enabled ? " · 任务 " + workspaceId : "") : taskLabel ? "织影生成 · 任务 " + workspaceId : "织影生成";
+        const groupName = layeredPrompt ? (local ? "分层 ZIP" : "分层 SVG") + (pages.enabled ? " · 任务 " + workspaceId : "") : taskLabel ? "织影生成 · 任务 " + workspaceId : "织影生成";
         const promptSnapshot = bananaPromptWithImageLabels(prompt, imageEntries, useReferences);
         const task = { ...imageRequest, prompt: promptSnapshot, background, backgrounds: modelImageOptions.backgrounds,
             modelImageOptions, size: imageSelection.size, aspectRatio: imageSelection.aspectRatio,
             imageTool, mask, googleSearch, thinkingLevel };
-        if (prompt.trim() && imageTool !== "upscale") setPromptHistory((items) => addPromptHistoryItem(items, prompt));
+        if (!local && prompt.trim() && imageTool !== "upscale") setPromptHistory((items) => addPromptHistoryItem(items, prompt));
         const controller = new AbortController();
         const { signal } = controller;
         runControllers.current.set(runId, controller);
         setSubmitting(true);
-        setStatusText(total > 1 ? `并发执行中 0/${total}` : "正在提交");
-        setRuns((items) => [...items, { id: runId, workspaceId, taskLabel, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: total, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
+        setStatusText(local ? "正在读取分层 ZIP" : total > 1 ? `并发执行中 0/${total}` : "正在提交");
+        setRuns((items) => [...items, { id: runId, workspaceId, taskLabel, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: local ? "本地 ZIP" : supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: total, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
         try {
             updateRun(runId, { stageText: `线路 ${runConfig.endpointLabel || runConfig.baseUrl}`, progress: 10 });
             const token = getEffectiveResultFolderToken(RESULT_WORKBENCH_BANANA);
@@ -1481,7 +1501,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
                 const retryNotice = stage => ({ attempt, delayMs, error }) =>
                     updateStage(`${prefix}${stage}重试 ${attempt} 次，${Math.round(delayMs / 1000)} 秒后继续 · ${String(error?.message || error).slice(0, 110)}`);
                 try {
-                    const urls = await runBananaImageUntilComplete(runConfig, { ...task, signal,
+                    const urls = local ? await readLayerBundle(["data:application/zip;base64," + archive.base64], signal)
+                        : await runBananaImageUntilComplete(runConfig, { ...task, signal,
                         onPoll: () => updateStage(`${prefix}正在接收供应商任务结果`),
                         onPollRetry: retryNotice("查询"),
                     }, requestImages, { onRetry: retryNotice("生成") });
@@ -1529,15 +1550,19 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             if (!outputs.length) throw results.find((item) => item.error)?.error || new Error("没有成功返回图片");
             const svgFiles = outputs.filter(file => file.endsWith(".svg"));
             const saved = outputs.filter(file => !file.endsWith(".svg"));
-            const autoReturn = readAutoReturnEnabled();
+            const autoReturn = local || readAutoReturnEnabled();
             const concurrentGroupOn = readConcurrentReturnGroupEnabled();
-            let placePatch = { layered: layeredPrompt, placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: groupName, placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
+            let placePatch = { layered: layeredPrompt && saved.length > 1, singleLayerResult: layeredPrompt && saved.length === 1, placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: groupName, placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
             if (autoReturn && saved.length) {
                 updateRun(runId, { stageText: "统一回传到 PS", progress: 95 });
-                try { await enqueueAutoPlace(saved, groupName, placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { layered: layeredPrompt, group: total > 1 ? concurrentGroupOn : true }); }
+                try { await enqueueAutoPlace(saved, groupName, placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { layered: placePatch.layered, group: total > 1 ? concurrentGroupOn : true }); }
                 catch (error) { placePatch = { ...placePatch, placeStatus: error?.canRetry ? "pending" : "failed", placeError: error?.reason || error?.message || String(error) }; }
             }
-            const stageText = placePatch.placeError || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
+            const layerStatus = layeredPrompt && saved.length
+                ? (saved.length === 1 ? "线路仅返回单图，未分层" : "共 " + saved.length + " 个图层") +
+                    (autoReturn ? "，已贴回" : "，可点击贴回")
+                : "";
+            const stageText = placePatch.placeError || layerStatus || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
             updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText, completedAt: Date.now(), ...placePatch });
             setStatusText(stageText);
             playSound({ fileName: readSuccessSoundFile(sharedSettings.successSoundFile) });
@@ -1562,7 +1587,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         if (!run?.placeSavedFileNames?.length || !run.placeToken) return;
         try {
             await enqueueAutoPlace(run.placeSavedFileNames, run.placeGroupName || "织影生成", run.placeBounds, run.placeToken, run.placeDocId, { layered: run.layered, group: run.placeGroupEnabled !== false });
-            updateRun(id, { placeStatus: "placed", placeError: null, stageText: "已贴回", completedAt: Date.now() });
+            updateRun(id, { placeStatus: "placed", placeError: null, stageText: run.singleLayerResult ? "单图已贴回，未分层" : "已贴回", completedAt: Date.now() });
             pushStatus("贴回成功", 2500);
         } catch (error) { updateRun(id, { placeError: error?.reason || error?.message || String(error) }); pushStatus(`贴回失败：${error?.reason || error?.message || error}`, 5000); }
     }, [enqueueAutoPlace, pushStatus, runs, updateRun]);

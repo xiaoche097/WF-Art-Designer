@@ -5,6 +5,37 @@ import { hostFetch } from "../bridge/hostNetwork.js";
 const limit = 96 * 1024 * 1024;
 const maxLayers = 12;
 
+// A provider may put a cover in data[0] and the full output beside it.
+// Choose one complete representation, never stack a preview over the layers.
+export function layerOutputs(json, fallback = []) {
+    const choices = [fallback];
+    let archive;
+    function media(item) {
+        const inline = item?.inlineData || item?.inline_data;
+        const bytes = item?.b64_json || inline?.data;
+        const url = typeof item === "string" ? item : item?.url || item?.image_url || item?.download_url || item?.downloadUrl || item?.fileData?.fileUri;
+        if (bytes) return String(bytes).startsWith("data:") ? bytes : "data:image/png;base64," + bytes;
+        return /^(https?:\/\/|data:(?:image\/[^;,]+|application\/zip);base64,)/i.test(url || "") ? url : null;
+    }
+    function visit(node, depth) {
+        if (!node || depth > 5) return;
+        const items = Array.isArray(node) ? node : [node];
+        const urls = items.filter(item => !item?.thought).map(media).filter(Boolean);
+        if (urls.length) choices.push(urls);
+        for (const item of items) {
+            if (!item || typeof item !== "object" || item.thought) continue;
+            archive ||= media(item.zip_url || item.zipUrl || item.archive_url || item.archiveUrl || item.zip);
+            for (const key of ["layers", "images", "image_urls", "imageUrls", "outputs", "output", "files", "results", "result", "data", "candidates", "content", "parts"]) {
+                if (item[key]) visit(item[key], depth + 1);
+            }
+        }
+    }
+    visit(json, 0);
+    archive ||= choices.flat().find(url => /^(?:data:[^,]+;base64,UEsDB|data:application\/zip;)|^https?:\/\/[^?]+\.zip(?:[?#]|$)/i.test(url));
+    if (archive) return [archive];
+    return choices.reduce((best, list) => list.length > best.length ? list : best);
+}
+
 function unpack(bytes) {
     let total = 0, count = 0;
     const entries = unzipSync(bytes, { filter(entry) {
@@ -23,10 +54,10 @@ function encode(bytes) {
 }
 
 // A single opaque base is expected. Only the overlays need transparency.
-export async function readLayerBundle(urls, signal) {
+export async function readLayerBundle(urls, signal, { allowSingle = false } = {}) {
     try {
         const layers = [];
-        let total = 0;
+        let total = 0, archive = false;
         for (const url of urls) {
             let base64;
             if (url.startsWith("data:")) base64 = url.slice(url.indexOf(",") + 1);
@@ -39,11 +70,22 @@ export async function readLayerBundle(urls, signal) {
             const binary = atob(base64);
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
-            if (binary.startsWith("PK\x03\x04")) layers.push(...unpack(bytes));
+            if (binary.startsWith("PK\x03\x04")) {
+                archive = true;
+                layers.push(...unpack(bytes));
+            }
             else layers.push(bytes);
             if (layers.length > maxLayers) throw Error("分层结果超过 12 层");
         }
-        if (layers.length < 2) throw Error("只收到单图或空包，请确认线路支持返回多张 PNG 图层");
+        if (layers.length === 1 && allowSingle && !archive) {
+            const bytes = layers[0];
+            const mime = bytes[0] === 255 && bytes[1] === 216 ? "jpeg" :
+                bytes[0] === 137 && bytes[1] === 80 ? "png" :
+                String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP" ? "webp" : null;
+            if (!mime) throw Error("分层线路返回的文件无法识别，请检查下载结果");
+            return [encode(bytes).replace("image/png", "image/" + mime)];
+        }
+        if (layers.length < 2) throw Error("分层 ZIP 需要至少两张 PNG，当前为" + (layers.length ? "单图" : "空包"));
         let size;
         const results = [];
         for (const bytes of layers) {

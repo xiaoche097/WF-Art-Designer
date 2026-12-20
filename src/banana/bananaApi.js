@@ -4,7 +4,7 @@ import { imageModelKind } from "./imageModelFilter.js";
 import { bananaCancelled, retryBananaOperation, waitBanana } from "./bananaRetry.js";
 import { LIBTV, fetchLibTvModels, runLibTvImage } from "./libtvApi.js";
 import { backgroundPrompt, imageBackgroundOptions, validateBinaryMask, validateSeedreamBackgroundInput, verifyTransparentImages } from "./imageBackground.js";
-import { readLayerBundle } from "./layerBundle.js";
+import { layerOutputs, readLayerBundle } from "./layerBundle.js";
 import { isLayerPrompt, geminiSearchTools, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3Payload } from "./nanoBanana3.js";
 
 export const GEMINI_IMAGES = "gemini";
@@ -179,9 +179,15 @@ function bananaResultImages(json, readImages) {
 }
 
 async function collectBananaImages(json, readImages, config, task, httpStatus) {
-    const immediate = bananaResultImages(json, readImages);
-    if (immediate.length) return immediate;
+    const layered = isLayerPrompt(task);
+    const outputs = payload => {
+        const images = bananaResultImages(payload, readImages);
+        return layered ? layerOutputs(payload, images) : images;
+    };
+    const immediate = outputs(json);
     const initial = imageTask(json);
+    const waiting = layered && (initial.id || initial.path) && (httpStatus === 202 || pendingTask.test(initial.status));
+    if (immediate.length && !waiting) return immediate;
     if (!initial.id && !initial.path) {
         if (httpStatus === 202 || pendingTask.test(initial.status)) {
             throw Object.assign(new Error("供应商已接收任务，但没有返回任务 ID 或查询地址"), { retryable: false });
@@ -215,13 +221,16 @@ async function collectBananaImages(json, readImages, config, task, httpStatus) {
             if (polled) { route = path; break; }
         }
         if (!polled) throw Object.assign(new Error(`供应商已接收任务 ${initial.id}，但未提供可用的查询接口`), { retryable: false });
-        const images = bananaResultImages(polled, readImages);
-        if (images.length) return images;
         const { item, status } = imageTask(polled);
+        const images = outputs(polled);
+        if (images.length && !(layered && (pendingTask.test(status) || terminalTaskFailure.test(status)))) return images;
         if (terminalTaskFailure.test(status)) {
             const failure = bananaResponseError({ status: Number(item?.http_status) || 200 }, item, config.apiKey);
             if (/^(?:cancelled|canceled|expired|rejected|violation|blocked)$/.test(status)) failure.retryable = false;
             throw failure;
+        }
+        if (layered && /^(?:success|succeeded|completed|done)$/.test(status)) {
+            throw Object.assign(Error("分层任务已结束，但没有可下载的图层或 ZIP"), { retryable: false });
         }
     }
 }
@@ -302,7 +311,7 @@ async function runGemini(config, task, images, companion = false) {
 async function runOpenAi(config, task, images) {
     const { baseUrl, apiKey } = config;
     const fields = {
-        model: task.model, prompt: task.prompt, n: 1, ...openAiImageSizeFields(task),
+        model: task.model, prompt: task.prompt, ...(isLayerPrompt(task) ? {} : { n: 1 }), ...openAiImageSizeFields(task),
         ...(isNanoBanana3(task.model) && ["MINIMAL", "HIGH"].includes(task.thinkingLevel) ?
             { thinking_level: task.thinkingLevel.toLowerCase() } : {}),
         ...(task.background && task.background !== "auto" ? { background: task.background } : {}),
@@ -367,7 +376,7 @@ export async function runBananaImage(config, task, imageOrImages) {
         if (background === "transparent" || companion) error.retryable = false;
         throw error;
     }
-    if (layered) return readLayerBundle(result, task.signal);
+    if (layered) return readLayerBundle(result, task.signal, { allowSingle: true });
     if (nativeTool === "svg" && !result.some(url => url.startsWith("data:image/svg+xml;base64,"))) {
         throw Object.assign(Error("供应商未返回可编辑的 SVG 文件"), { retryable: false });
     }
