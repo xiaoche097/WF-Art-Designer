@@ -1,0 +1,17 @@
+--- a/server.js
++++ b/server.js
+@@ -1359,4 +1359,14 @@
+           const params = modelParamsToObj(model.params);
++          for (const key of ['thinkingLevel', 'searchMode', 'imageTool']) {
++            if (!Object.prototype.hasOwnProperty.call(j, key)) continue;
++            const field = (model.params || []).find(p => p && p.id === key);
++            if (!field || !Array.isArray(field.options)) throw Error('模型未提供参数选项 ' + key);
++            const allowed = field.options.map(option => option && typeof option === 'object'
++              ? (option.value ?? option.label) : option);
++            const value = allowed.find(v => v != null && String(v) === String(j[key]));
++            if (value === undefined) throw Error('模型不支持该参数值 ' + key);
++            params[key] = value;
++          }
+           if (j.batchSize) params.batchSize = Math.max(1, Math.min(6, Number(j.batchSize) || 1));
+           if (j.aspectRatio) params.aspectRatio = j.aspectRatio;
+           if (j.resolution) {

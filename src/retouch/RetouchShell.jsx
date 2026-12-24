@@ -3,6 +3,7 @@ import { invoke, isInWebView } from "../bridge/uxpBridge.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
 import { EdgePushTool } from "./EdgePushTool.jsx";
+import { SizeChart } from "./sizeChart/SizeChart.jsx";
 import recolor from "./recolorCore.js";
 import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
@@ -453,17 +454,19 @@ export function RetouchShell({ initialTool = "recolor" }) {
     const [tool, setTool] = useState(initialTool);
     const connected = isInWebView();
     return <div className="wfa-retouch">
-        <WorkspaceHeader title="精修工具" />
-        <nav className="wfa-retouch-tools" aria-label="精修工具">
+        <WorkspaceHeader title="提效工具" />
+        <nav className="wfa-retouch-tools" aria-label="提效工具">
             <button type="button" aria-pressed={tool === "recolor"} onClick={() => setTool("recolor")}>批量调色</button>
             <button type="button" aria-pressed={tool === "quality"} onClick={() => setTool("quality")}>成片质检</button>
             <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>衣物美化</button>
             <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>自动推边</button>
+            <button type="button" aria-pressed={tool === "sizeChart"} onClick={() => setTool("sizeChart")}>尺码表生成</button>
         </nav>
-        {!connected && tool !== "cloth" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
+        {!connected && tool !== "cloth" && tool !== "sizeChart" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
         <div hidden={tool !== "quality"}><QualityCheck connected={connected} /></div>
         <div hidden={tool !== "cloth"}><ClothTool connected={connected} /></div>
+        <div hidden={tool !== "sizeChart"}><SizeChart active={tool === "sizeChart"} connected={connected} /></div>
         <div hidden={tool !== "edgePush"}><EdgePushTool connected={connected} /></div>
     </div>;
 }

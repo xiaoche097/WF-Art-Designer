@@ -794,14 +794,13 @@ function ComfyQueueCard({ runs, onDismiss, onRetryPlace }) {
             <div className={`card-content ${!open ? "collapsed" : ""}`}>
                 <div className="rh-task-queue">
                     {runs.length === 0 ? <div className="rh-task-empty">暂无任务</div> : runs.map((run) => {
-                        const platform = run.platform === "runninghub" ? "runninghub" : run.platform === "banana" ? "banana" : "comfy";
-                        const isRhRun = platform === "runninghub";
+                        const platform = run.platform === "banana" ? "banana" : "comfy";
                         const isBananaRun = platform === "banana";
-                        const platformLabel = isRhRun ? "RunningHub" : isBananaRun ? "织影" : "Comfy UI";
+                        const platformLabel = isBananaRun ? "织影" : "Comfy UI";
                         const snap = run.snapshot && typeof run.snapshot === "object" ? run.snapshot : null;
-                        const uploadsForPreview = isRhRun ? snap?.pendingUploads : run.pendingUploads;
+                        const uploadsForPreview = run.pendingUploads;
                         const previewBase64 = Object.values(uploadsForPreview || {}).find((u) => u?.previewBase64)?.previewBase64;
-                        const taskName = isRhRun ? (snap?.appMetaName || run.presetName || "RunningHub") : isBananaRun ? (`${run.providerName || "织影"} · ${run.model || "织影"}`) : (run.workflowName || "Comfy UI");
+                        const taskName = isBananaRun ? (`${run.providerName || "织影"} · ${run.model || "织影"}`) : (run.workflowName || "Comfy UI");
                         const submitTime = new Date(run.startTime);
                         const timeStr = `${submitTime.getHours().toString().padStart(2, "0")}:${submitTime.getMinutes().toString().padStart(2, "0")}`;
                         const elapsed = run.elapsedSec || 0;
@@ -813,8 +812,8 @@ function ComfyQueueCard({ runs, onDismiss, onRetryPlace }) {
                         const detailLine = (run.status === "error" || run.status === "warning") ? String(errorList[0] || run.resultDetail?.message || run.message || "").trim() : "";
                         const statusText = run.status === "running" ? "运行中" : runStatusText(run);
                         const stageLine = detailLine || (run.stageText && run.stageText !== statusText ? run.stageText : "");
-                        const batchLine = !isRhRun ? comfyBatchProgressText(run) : "";
-                        const canCopyError = !isRhRun && (run.status === "error" || run.status === "warning") && stageLine;
+                        const batchLine = comfyBatchProgressText(run);
+                        const canCopyError = (run.status === "error" || run.status === "warning") && stageLine;
                         const copyLabel = copyState.id === run.id && copyState.status ? copyState.status : "复制";
                         const handleCopyError = async (event) => {
                             event.stopPropagation();

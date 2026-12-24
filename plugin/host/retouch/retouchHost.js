@@ -139,7 +139,7 @@ function rgbaSample(image, raw, maxEdge) {
 
 function documentBounds(doc) {
   const right = Number(doc.width), bottom = Number(doc.height);
-  if (right * bottom > 12000000) throw Error('当前精修工具支持 1200 万像素以内的文档，请在较小的文档副本中处理');
+  if (right * bottom > 12000000) throw Error('当前提效工具支持 1200 万像素以内的文档，请在较小的文档副本中处理');
   return { left: 0, top: 0, right, bottom };
 }
 

@@ -1,12 +1,11 @@
 import "./bridge/storagePolyfill.js";
-import "./runninghub/index.js";
 import "./styles.css";
 
 import React from "react";
 import ReactDOM from "react-dom";
 import { ensureStorageReady } from "./bridge/persistentStorage.js";
 import { invoke, isInWebView } from "./bridge/uxpBridge.js";
-import { RunninghubShell } from "./runninghub/ui/RunninghubShell.jsx";
+import { WorkspaceShell } from "./runninghub/ui/RunninghubShell.jsx";
 import { installRuntimeLogger } from "./utils/runtimeLogger.js";
 import { StatusProvider } from "./utils/StatusContext.jsx";
 import { migrateWfaStorageKeys } from "./utils/storageKeyCompat.js";
@@ -151,7 +150,7 @@ function PanelApp() {
     return (
         <WfaBootBoundary>
             <StatusProvider>
-                <RunninghubShell isActiveProduct={true} browserPreview={document.documentElement.dataset.runtime === "web-preview"} />
+                <WorkspaceShell browserPreview={document.documentElement.dataset.runtime === "web-preview"} />
             </StatusProvider>
         </WfaBootBoundary>
     );

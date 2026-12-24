@@ -66,6 +66,7 @@ const BANANA_FEATURE_FILES = new Set([
     "src/hooks/usePersistedState.js",
     "src/prompt-library/PromptLibrary.jsx",
     "src/retouch/ClothFinishing.jsx",
+    "src/retouch/sizeChart/generation.js", // 织影服务的默认模型 ID
     "src/runninghub/ui/RhWorkPanel.jsx",
     "src/runninghub/ui/RunninghubShell.jsx",
     "src/utils/dropdownFocusEffect.js",

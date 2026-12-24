@@ -74,7 +74,7 @@
     flex: none;
     margin: 8px auto 0;
     display: grid;
-    grid-template-columns: 1.16fr .7fr 1.16fr 1.16fr 1.16fr .7fr;
+    grid-template-columns: 1.36fr .7fr 1.1fr 1.16fr 1.16fr .7fr;
     gap: 3px;
     padding: 3px;
     align-items: stretch;
@@ -338,11 +338,6 @@
     .rh-shell-container { scroll-padding-block-start: 90px; }
     .rh-shell-container:is(.rh-theme-dark, .rh-theme-light) > .wfa-product-mode-panel {
         grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .wfa-product-group:nth-child(3) .wfa-product-group-list {
-        inset-inline-start: auto;
-        inset-inline-end: 0;
-        transform: none;
     }
 }
 

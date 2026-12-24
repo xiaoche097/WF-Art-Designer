@@ -560,7 +560,7 @@ function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) 
             {!runs.length ? <div className="rh-task-empty">暂无任务</div> : runs.map((run) => {
                 const platform = run.platform || "banana";
                 const own = platform === "banana";
-                const platformLabel = own ? "织影" : platform === "runninghub" ? "RunningHub" : "Comfy UI";
+                const platformLabel = own ? "织影" : "Comfy UI";
                 const name = own ? [run.taskLabel, run.providerName || "织影", run.model].filter(Boolean).join(" · ") : run.presetName || run.workflowName || run.platform;
                 const pending = run.placeStatus === "pending";
                 const submitTime = new Date(run.startTime);
@@ -575,7 +575,7 @@ function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) 
                     <div className="rh-task-actions">
                         {own && run.svgFiles?.length > 0 && <button type="button" className="rh-task-retry" onClick={() => onOpenResultFolder(run.placeToken)} title={run.svgFiles.join("\n")}>SVG</button>}
                         {pending && <button type="button" className="rh-task-retry" onClick={() => onRetryPlace?.(run.platform || "banana", run.id)} title={run.placeError || "贴回图片"}>↗</button>}
-                        <button type="button" className="rh-task-close" onClick={() => onDismiss?.(run.platform || "banana", run.id)} title={run.status === "running" && run.platform !== "comfy" && run.platform !== "runninghub" ? "取消生成和重试" : "关闭任务"}>×</button>
+                        <button type="button" className="rh-task-close" onClick={() => onDismiss?.(run.platform || "banana", run.id)} title={run.status === "running" && run.platform !== "comfy" ? "取消生成和重试" : "关闭任务"}>×</button>
                     </div>
                 </div>;
             })}

@@ -289,8 +289,8 @@ function ModelStudio({ asset, onSaved, imageRequestRef }) {
     </div>;
 }
 
-export function CreativeCenter({ onSend, imageRequestRef }) {
-    const [page, setPage] = useState("storyboard");
+export function CreativeCenter({ onSend, imageRequestRef, initialPage = "storyboard", children }) {
+    const [page, setPage] = useState(initialPage);
     const [suiteTool, setSuiteTool] = useState("shots");
     const [templates, setTemplates] = usePersistedState("wfa_creative_suite_templates", []);
     const [assets, setAssets] = usePersistedState("wfa_creative_assets_v1", []);
@@ -311,61 +311,64 @@ export function CreativeCenter({ onSend, imageRequestRef }) {
     const [assetId, setAssetId] = useState("");
     const asset = assets.find(item => item.id === assetId);
     const save = item => setAssets(current => [item, ...current]);
-    return <div className="wfa-creative">
-        <WorkspaceHeader title="创意中心" />
-        <div className="wfa-creative-body">
-            <div className="wfa-creative-tabs" role="group" aria-label="创意功能">
-                {[["storyboard", "套图"], ["pattern", "花型"], ["model", "模特"], ["assets", "素材库"]].map(([id, title]) =>
-                    <button key={id} type="button" aria-pressed={page === id} onClick={() => setPage(id)}>{title}</button>)}
-            </div>
-            <button type="button" className="wfa-creative-stripe-entry" aria-pressed={page === "stripe"}
-                onClick={() => setPage("stripe")}>智能条纹与波点重构</button>
-            <div hidden={page !== "stripe"}><StripeControl onSend={onSend} imageRequestRef={imageRequestRef} /></div>
-            {asset && (page === "pattern" || page === "model") && <div className="wfa-creative-reference">
-                <span>当前素材 · {asset.name}</span>
-                <button type="button" onClick={() => setAssetId("")}>清除</button>
-            </div>}
-            <div hidden={page !== "storyboard"}>
-                <div className="wfa-creative-stack">
-                    <section className="wfa-creative-card" aria-label="当前套图项目">
-                        <h3>套图项目</h3>
-                        <div className="wfa-creative-reference">
-                            <select aria-label="切换套图项目" value={project.id} onChange={event => setProjectId(event.target.value)}>
-                                {projects.map(item => <option key={item.id} value={item.id}>{item.name || item.product || "未命名项目"}</option>)}
-                            </select>
-                            <button type="button" onClick={addProject}>新建</button>
-                        </div>
-                        <label>项目名称<input value={project.name} maxLength={80} onChange={event => {
-                            const name = event.target.value;
-                            updateProject(current => ({ ...current, name }));
-                        }} /></label>
-                    </section>
-                    <div className="wfa-creative-buttons wfa-creative-suite-tools" role="group" aria-label="套图工具">
-                        {[["shots", "套图分镜"], ["reverse", "套图反推"], ["delivery", "审核导出"]].map(([id, title]) =>
-                            <button key={id} type="button" aria-pressed={suiteTool === id} onClick={() => setSuiteTool(id)}>{title}</button>)}
-                    </div>
-                    <div hidden={suiteTool !== "shots"}><Storyboard key={project.id} project={project} onUpdate={updateProject}
-                        onSend={onSend} templates={templates} assets={assets} onSaved={save} imageRequestRef={imageRequestRef} /></div>
-                    <div hidden={suiteTool !== "reverse"}><SuiteReverse model={visionModel} setModel={setVisionModel} onSave={suite => {
-                        setTemplates(current => [...current, { ...suite, id: "suite-" + Date.now().toString(36) + "-" + current.length }]);
-                    }} /></div>
-                    {suiteTool === "delivery" && <SuiteDelivery key={project.id} project={project} templates={templates} onReject={key => updateProject(current => {
-                        const approved = { ...current.approved };
-                        delete approved[key];
-                        return { ...current, approved };
-                    })} />}
+    return <>
+        <div className="wfa-creative">
+            <WorkspaceHeader title="创意中心" />
+            <div className="wfa-creative-body">
+                <div className="wfa-creative-tabs" role="group" aria-label="创意功能">
+                    {[["storyboard", "套图"], ["pattern", "花型"], ["model", "模特"], ["assets", "素材库"], ["prompt-library", "提示词库"]].map(([id, title]) =>
+                        <button key={id} type="button" aria-pressed={page === id} onClick={() => setPage(id)}>{title}</button>)}
                 </div>
+                <button hidden={page === "prompt-library"} type="button" className="wfa-creative-stripe-entry" aria-pressed={page === "stripe"}
+                    onClick={() => setPage("stripe")}>智能条纹与波点重构</button>
+                <div hidden={page !== "stripe"}><StripeControl onSend={onSend} imageRequestRef={imageRequestRef} /></div>
+                {asset && (page === "pattern" || page === "model") && <div className="wfa-creative-reference">
+                    <span>当前素材 · {asset.name}</span>
+                    <button type="button" onClick={() => setAssetId("")}>清除</button>
+                </div>}
+                <div hidden={page !== "storyboard"}>
+                    <div className="wfa-creative-stack">
+                        <section className="wfa-creative-card" aria-label="当前套图项目">
+                            <h3>套图项目</h3>
+                            <div className="wfa-creative-reference">
+                                <select aria-label="切换套图项目" value={project.id} onChange={event => setProjectId(event.target.value)}>
+                                    {projects.map(item => <option key={item.id} value={item.id}>{item.name || item.product || "未命名项目"}</option>)}
+                                </select>
+                                <button type="button" onClick={addProject}>新建</button>
+                            </div>
+                            <label>项目名称<input value={project.name} maxLength={80} onChange={event => {
+                                const name = event.target.value;
+                                updateProject(current => ({ ...current, name }));
+                            }} /></label>
+                        </section>
+                        <div className="wfa-creative-buttons wfa-creative-suite-tools" role="group" aria-label="套图工具">
+                            {[["shots", "套图分镜"], ["reverse", "套图反推"], ["delivery", "审核导出"]].map(([id, title]) =>
+                                <button key={id} type="button" aria-pressed={suiteTool === id} onClick={() => setSuiteTool(id)}>{title}</button>)}
+                        </div>
+                        <div hidden={suiteTool !== "shots"}><Storyboard key={project.id} project={project} onUpdate={updateProject}
+                            onSend={onSend} templates={templates} assets={assets} onSaved={save} imageRequestRef={imageRequestRef} /></div>
+                        <div hidden={suiteTool !== "reverse"}><SuiteReverse model={visionModel} setModel={setVisionModel} onSave={suite => {
+                            setTemplates(current => [...current, { ...suite, id: "suite-" + Date.now().toString(36) + "-" + current.length }]);
+                        }} /></div>
+                        {suiteTool === "delivery" && <SuiteDelivery key={project.id} project={project} templates={templates} onReject={key => updateProject(current => {
+                            const approved = { ...current.approved };
+                            delete approved[key];
+                            return { ...current, approved };
+                        })} />}
+                    </div>
+                </div>
+                <div hidden={page !== "pattern"}><PatternStudio asset={asset} onSaved={save} model={visionModel} setModel={setVisionModel} imageRequestRef={imageRequestRef} /></div>
+                <div hidden={page !== "model"}><ModelStudio asset={asset} onSaved={save} imageRequestRef={imageRequestRef} /></div>
+                <div hidden={page !== "assets"}><CreativeAssetLibrary assets={assets} onSaved={save} onUse={item => {
+                    setAssetId(item.id);
+                    setPage(item.type === "model" ? "model" : item.type === "pattern" ? "pattern" : "storyboard");
+                    if (item.type === "product" || item.type === "suite") {
+                        updateProject(current => ({ ...current, referenceId: item.id }));
+                        setSuiteTool("shots");
+                    }
+                }} /></div>
             </div>
-            <div hidden={page !== "pattern"}><PatternStudio asset={asset} onSaved={save} model={visionModel} setModel={setVisionModel} imageRequestRef={imageRequestRef} /></div>
-            <div hidden={page !== "model"}><ModelStudio asset={asset} onSaved={save} imageRequestRef={imageRequestRef} /></div>
-            <div hidden={page !== "assets"}><CreativeAssetLibrary assets={assets} onSaved={save} onUse={item => {
-                setAssetId(item.id);
-                setPage(item.type === "model" ? "model" : item.type === "pattern" ? "pattern" : "storyboard");
-                if (item.type === "product" || item.type === "suite") {
-                    updateProject(current => ({ ...current, referenceId: item.id }));
-                    setSuiteTool("shots");
-                }
-            }} /></div>
         </div>
-    </div>;
+        <div hidden={page !== "prompt-library"}>{children}</div>
+    </>;
 }

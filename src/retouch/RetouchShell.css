@@ -89,3 +89,4 @@
 .wfa-retouch [data-error], .wfa-retouch [data-level="error"] strong { color: #e98278; }
 .wfa-retouch [data-level="warn"] strong { color: #cf9e56; }
 .wfa-retouch-report li { display: grid; gap: 4px; padding: 5px 0; border-top: 1px solid rgba(128, 143, 168, .25); }
+.wfa-size-chart { min-width: 0; }
