@@ -1,10 +1,12 @@
 import reference from "./reference.png";
 import { classifyGarment } from "../clothMask.js";
+import { photoshop } from "../../bridge/uxpBridge.js";
+import { GEN_RESULT_SETTINGS_CHANGED, readGenResultSettings } from "../../utils/sharedInteractionSettings.js";
 
 export function mountGeneration(scope,panel,fetch){
   const $ = id => scope.getElementById(id);
   const sets = [];
-  const shared = { models: [], model: null, wallet: null };
+  const shared = { models: [], model: null, wallet: null, pickSrc: null };
   // 图二（② 底图）默认参考图，页面打开即带入；可在框内重新上传替换
   const defaultRef2 = new Image();
   defaultRef2.src=reference;
@@ -199,8 +201,9 @@ export function mountGeneration(scope,panel,fetch){
         ['dragleave','dragend'].forEach(ev=>slot.addEventListener(ev,()=>slot.classList.remove('over')));
         slot.addEventListener('drop',e=>{
           e.preventDefault(); slot.classList.remove('over');
-          const f=e.dataTransfer.files&&e.dataTransfer.files[0];
-          if(f) loadRefInto(i,f);
+          const files=Array.from((e.dataTransfer&&e.dataTransfer.files)||[]);
+          if(!files.length) return;
+          files.forEach((f,k)=>loadRefInto(i+k,f));
         });
         grid.appendChild(slot);
       }
@@ -352,9 +355,11 @@ export function mountGeneration(scope,panel,fetch){
     function applyNewBase(img,name){
       st.baseImg=img; st.origBaseImg=img; st.baseFile=name;
       clearInterval(st.pollTimer); st.jobId=null;
+      st.results=[]; st.pickSrc=null;
       el('result').classList.remove('show');
       el('resGrid').innerHTML='';
       const rm=el('resMain'); if(rm) rm.removeAttribute('src');
+      setResStatus('');
       setMaskStatus(el,'');
       renderActive();
       classifyBase();
@@ -381,7 +386,22 @@ export function mountGeneration(scope,panel,fetch){
     fileIn2.addEventListener('change',e=>{ const f=e.target.files[0]; if(f) handleSetFile(f); fileIn2.value=''; });
     ['dragover','dragenter'].forEach(ev=>baseCard.addEventListener(ev,e=>{ e.preventDefault(); e.dataTransfer.dropEffect='copy'; baseCard.classList.add('over'); }));
     baseCard.addEventListener('dragleave',e=>{ if(!baseCard.contains(e.relatedTarget)) baseCard.classList.remove('over'); });
-    baseCard.addEventListener('drop',e=>{ e.preventDefault(); baseCard.classList.remove('over'); const f=e.dataTransfer.files&&e.dataTransfer.files[0]; if(f) handleSetFile(f); });
+    baseCard.addEventListener('drop',e=>{
+      e.preventDefault(); baseCard.classList.remove('over');
+      const files=Array.from((e.dataTransfer&&e.dataTransfer.files)||[]);
+      if(!files.length) return;
+      handleSetFile(files[0]);
+      if(files.length>1){
+        /* 多张一次拖进来：其余按参考格顺序补位（套装拆分常用） */
+        if(!st.multi) setMulti(true);
+        files.slice(1).forEach(f=>{
+          let slot=-1;
+          for(let i=1;i<Math.max(4,st.refSlotCount);i++){ if(!st.refs[i]){ slot=i; break; } }
+          if(slot<0) slot=st.refs.filter(Boolean).length;
+          if(slot>=0&&slot<MAX_REFS) loadRefInto(slot,f);
+        });
+      }
+    });
 
     renderActive();
     buildNouns(); buildTags();
@@ -585,19 +605,57 @@ export function mountGeneration(scope,panel,fetch){
 
     function srcOf(im){ return typeof im==='string'?im:((im&&(im.local||im.url||im.thumb))||''); }
 
+    /* 生成结果一图一键置入：本机路径 / file:// / http(s) 都交给宿主读字节再贴入文档 */
+    function setResStatus(msg,type){ const s=el('resStatus'); if(!s) return; s.textContent=msg||''; s.className='status '+(type||''); }
+    async function placeCurrentResult(){
+      const cfg=readGenResultSettings();
+      const src=st.pickSrc||(el('resMain')&&el('resMain').src);
+      if(!src) return setResStatus('先选一张结果图','warn');
+      if(!cfg.placePs) return setResStatus('已在「交互 → 生成结果」里关闭置入 PS','warn');
+      if(!(scope.host&&scope.host.isConnected)) return setResStatus('置入 PS 只在 Photoshop 插件面板里可用','warn');
+      setResStatus('置入中…','');
+      try{
+        el('btnResPlace').disabled=true;
+        const r=await photoshop.commands.placeImageFromSource({src,placeOpts:{}});
+        if(!r||!r.ok) throw Error('Photoshop 未确认置入');
+        setResStatus(r.maskWarning?('已置入（提示：'+r.maskWarning+'）'):'已置入 Photoshop','ok');
+      }catch(e){ setResStatus('置入失败：'+(e&&e.message||e),'err'); }
+      finally{ const b=el('btnResPlace'); if(b) b.disabled=false; }
+    }
+
+    function applyResultVisibility(){
+      const cfg=readGenResultSettings();
+      const box=el('resGrid'), card=el('result'), place=el('btnResPlace'), zoom=el('btnResZoom');
+      if(place) place.hidden=!cfg.placePs;
+      if(zoom) zoom.hidden=false;
+      if(!cfg.showResult){
+        if(card) card.classList.remove('show');
+        if(box){ box.hidden=true; }
+        return;
+      }
+      if(box) box.hidden=false;
+      if(card&&st.results&&st.results.length) card.classList.add('show');
+    }
+
     function renderThumbs(imgs){
       const box=el('resGrid'); box.innerHTML='';
-      const main=el('resMain'), mainBox=el('resMainBox');
-      imgs.forEach((im)=>{
+      const main=el('resMain'), mainBox=el('resMainBox'), meta=el('resMeta');
+      st.results=(imgs||[]).slice();
+      applyResultVisibility();
+      const cfg=readGenResultSettings();
+      if(!cfg.showResult) return;
+      st.results.forEach((im,idx)=>{
         const t=document.createElement('button');
         t.className='thumb'; t.type='button';
+        t.title='第 '+(idx+1)+' 张 · 点击查看'+(cfg.clickZoom?'（直接放大）':'');
         const pic=document.createElement('img');
         pic.crossOrigin='anonymous';
         pic.src=srcOf(im);
         pic.onerror=()=>{ t.classList.add('fail'); };
         t.appendChild(pic);
-        const pick=()=>{
+        const pick=(zoom)=>{
           const src=srcOf(im);
+          st.pickSrc=src; shared.pickSrc=src;
           if(main){ main.src=src; }
           const gImg=scope.getElementById('scImg'), gPh=scope.getElementById('scImgPh'), gDrop=scope.getElementById('scImgDrop');
           if(gImg){
@@ -606,21 +664,41 @@ export function mountGeneration(scope,panel,fetch){
             const ico=gDrop&&gDrop.querySelector('.ico'); if(ico) ico.hidden=true;
           }
           box.querySelectorAll('.thumb').forEach(x=>x.classList.toggle('on',x===t));
+          el('result').classList.add('show');
+          if(meta) meta.textContent=(idx+1)+' / '+st.results.length;
+          if(zoom&&readGenResultSettings().clickZoom&&panel.__openLightbox) panel.__openLightbox(src);
         };
-        t.onclick=pick;
-        t.ondblclick=()=>{ panel.__openLightbox(srcOf(im)); };
+        t.onclick=()=>pick(true);
+        t.ondblclick=()=>{ if(panel.__openLightbox) panel.__openLightbox(srcOf(im)); };
         box.appendChild(t);
       });
       if(mainBox){
-        mainBox.ondblclick=()=>{ if(main&&main.src) panel.__openLightbox(main.src); };
+        mainBox.ondblclick=()=>{ if(main&&main.src&&panel.__openLightbox) panel.__openLightbox(main.src); };
       }
-      if(imgs.length){
-        el('result').classList.add('show');
+      if(st.results.length){
         const first=box.querySelector('.thumb'); if(first) first.click();
       }
     }
 
-    const setObj={st,el,root,block,refreshParams:renderParams,runGenerate,syncTags,updatePrompt};
+    const setObj={st,el,root,block,refreshParams:renderParams,runGenerate,syncTags,updatePrompt,
+      applyResultVisibility,
+      /* 粘贴 / 拖拽进来的一张图：优先补底图，其次补参考格 */
+      importFile(file){
+        if(!file) return;
+        if(st.jobId||st.submitting) return setMaskStatus(el,'请等待生成完成再换图','warn');
+        if(st.multi){
+          let slot=-1;
+          for(let i=0;i<Math.max(4,st.refSlotCount);i++){ if(!st.refs[i]){ slot=i; break; } }
+          if(slot>=0) return loadRefInto(slot,file);
+        }
+        loadImageFromFile(file,im=>{ st.viewR2=false; applyNewBase(im,file.name); });
+      },
+      hasEmptyBase(){ return !st.baseImg; },
+      hasEmptyRefSlot(){ return st.multi && st.refs.filter(Boolean).length<Math.max(4,st.refSlotCount); }
+    };
+    if(el('btnResZoom')) el('btnResZoom').addEventListener('click',()=>{ const src=st.pickSrc||(el('resMain')&&el('resMain').src); if(src&&panel.__openLightbox) panel.__openLightbox(src); });
+    if(el('btnResPlace')) el('btnResPlace').addEventListener('click',placeCurrentResult);
+    applyResultVisibility();
     sets.push(setObj);
     refreshSetChrome();
     populateModelSelect(setObj);
@@ -749,6 +827,35 @@ export function mountGeneration(scope,panel,fetch){
   // 供尺码表联动：表格可见列变化后刷新提示词
   panel.__refreshPrompt=function(){ sets.forEach(s=>s.updatePrompt&&s.updatePrompt()); };
 
+  /* 粘贴 / 拖拽导入：Ctrl+V 的图片 → 先补空底图，其次补参考格，都满了就新建工作框 */
+  function importImageFile(file){
+    if(!readGenResultSettings().pasteDrop){ setStatus('粘贴/拖拽导入已在「交互 → 生成结果」里关闭','warn'); return; }
+    const empty=sets.find(s=>s.hasEmptyBase&&s.hasEmptyBase());
+    if(empty) return empty.importFile(file);
+    const withSlot=sets.find(s=>s.hasEmptyRefSlot&&s.hasEmptyRefSlot());
+    if(withSlot) return withSlot.importFile(file);
+    const s=addSet();
+    setStatus('已新建工作框 #'+sets.length+' 接收粘贴的图片','ok');
+    s.importFile(file);
+  }
+  const pasteHost=(scope.host&&scope.host.ownerDocument&&scope.host.ownerDocument.defaultView)||window;
+  function onPaste(e){
+    const items=e.clipboardData&&e.clipboardData.items;
+    if(!items||!items.length) return;
+    for(let i=0;i<items.length;i++){
+      const it=items[i];
+      if(!it.type||it.type.indexOf('image/')!==0) continue;
+      const f=it.getAsFile&&it.getAsFile();
+      if(f){ e.preventDefault(); importImageFile(f); }
+      return;
+    }
+  }
+  function onGenSettingsChanged(){ sets.forEach(s=>s.applyResultVisibility&&s.applyResultVisibility()); }
+  try{
+    pasteHost.addEventListener('paste',onPaste);
+    pasteHost.addEventListener(GEN_RESULT_SETTINGS_CHANGED,onGenSettingsChanged);
+  }catch(e){ /* 事件绑定失败不影响其它功能 */ }
+
   // 初始状态：一个空工作框，等用户把图片拖进来
   (function loadDefault(){
     createSet(null, null, 0);
@@ -762,5 +869,11 @@ export function mountGeneration(scope,panel,fetch){
   ping();
   $("addSet").onclick=addSet;
   $("retrySvc").onclick=()=>setSvc(svc);
-  return ()=>sets.forEach(s=>clearInterval(s.st.pollTimer));
+  return ()=>{
+    try{
+      pasteHost.removeEventListener('paste',onPaste);
+      pasteHost.removeEventListener(GEN_RESULT_SETTINGS_CHANGED,onGenSettingsChanged);
+    }catch(e){}
+    sets.forEach(s=>clearInterval(s.st.pollTimer));
+  };
 }

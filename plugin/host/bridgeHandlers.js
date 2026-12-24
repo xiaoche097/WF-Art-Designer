@@ -2067,6 +2067,51 @@ export function setupBridge(webviewEl, onReady) {
                     });
                     break;
                 }
+                // 生成结果一键置入：src 可以是本机路径 / file:// 地址 / http(s) 地址
+                case "ps.placeImageFromSource": {
+                    const [payload = {}] = args;
+                    const src = String(payload?.src || "").trim();
+                    if (!src) {
+                        error = { message: "缺少图片地址" };
+                        break;
+                    }
+                    let bytes = null;
+                    let ext = "png";
+                    const isLocalPath = /^file:\/\//i.test(src) || /^[A-Za-z]:[\\/]/.test(src) || /^\\\\/.test(src);
+                    if (isLocalPath) {
+                        const fsNode = _dynRequire ? _dynRequire("fs") : null;
+                        if (!fsNode) throw new Error("当前环境无法读取本机图片");
+                        const nativePath = /^file:\/\//i.test(src)
+                            ? decodeURIComponent(src.replace(/^file:\/\/\/?/i, "").replace(/[?#].*$/, "")).replace(/\//g, "\\")
+                            : src;
+                        if (!fsNode.existsSync(nativePath)) throw new Error("图片文件不存在：" + nativePath);
+                        bytes = new Uint8Array(fsNode.readFileSync(nativePath));
+                        const m = nativePath.toLowerCase().match(/\.(png|jpg|jpeg|webp|bmp|tif|tiff)$/);
+                        if (m) ext = m[1] === "jpeg" ? "jpg" : m[1];
+                    } else {
+                        const loaded = await wfArtAssistantLoadResultImageBytes(src, {
+                            timeoutMs: payload?.timeoutMs,
+                            requestId: id,
+                            progressSink: sendToWebview,
+                        });
+                        bytes = loaded.bytes;
+                        ext = loaded.ext || "png";
+                    }
+                    if (!bytes || !bytes.length) throw new Error("图片内容为空");
+                    const tempFolder = await fs.getTemporaryFolder();
+                    const tempFile = await tempFolder.createFile("_wf_gen_place_" + Date.now() + "." + ext, { overwrite: true });
+                    await tempFile.write(bytes, { format: formats.binary });
+                    const tempToken = await fs.createSessionToken(tempFile);
+                    result = await wfArtAssistantPlaceFileTokenIntoPs({
+                        fileSessionToken: tempToken,
+                        savedBounds: payload?.bounds || null,
+                        preferSavedBounds: false,
+                        placeOpts: payload?.placeOpts || {},
+                        commandName: "置入生成结果",
+                        logTag: "[WfArtAssistant PlaceGen]",
+                    });
+                    break;
+                }
                 case "ps.commandPsGaussianBlur": {
                     const [dataUrl, blurRadius, targetWidth] = args;
                     const app = photoshop.app;

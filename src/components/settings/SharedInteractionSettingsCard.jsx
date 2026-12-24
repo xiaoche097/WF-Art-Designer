@@ -20,7 +20,7 @@ import {
 } from "../../utils/placeEdgeFeatherOpts.js";
 import { writeCompatLocalStorage } from "../../utils/storageKeyCompat.js";
 import { WF_BRAND_THEME } from "../../utils/themeConfig.js";
-import { writeAutoReturnEnabled, writeConcurrentReturnGroupEnabled, writeSoundMuted } from "../../utils/sharedInteractionSettings.js";
+import { writeAutoReturnEnabled, writeConcurrentReturnGroupEnabled, writeSoundMuted, GEN_RESULT_SETTINGS_CHANGED, readGenResultSettings, writeGenResultSetting, notifyGenResultSettingsChanged } from "../../utils/sharedInteractionSettings.js";
 import { DEFAULT_FAIL_SOUND, DEFAULT_SUCCESS_SOUND } from "../../utils/playSound.js";
 import { normalizeRhImageLongEdgeMax, RH_IMAGE_LONG_EDGE_OPTIONS } from "../../runninghub/rhImageLongEdge.js";
 import {
@@ -98,6 +98,7 @@ export function SharedInteractionSettingsContent({
     const [placeCreateMaskEnabled, setPlaceCreateMaskEnabled] = useState(() => readPlaceCreateMaskEnabledFromStorage());
     const [placeEdgeFeatherEnabled, setPlaceEdgeFeatherEnabled] = useState(() => readPlaceEdgeFeatherEnabledFromStorage());
     const [placeKeepSelection, setPlaceKeepSelection] = useState(() => readPlaceKeepSelectionFromStorage());
+    const [genSettings, setGenSettings] = useState(() => readGenResultSettings());
     const [folderName, setFolderName] = useState("默认 image_cache");
     const [hasOverride, setHasOverride] = useState(false);
     const [clearStep, setClearStep] = useState(0);
@@ -150,6 +151,22 @@ export function SharedInteractionSettingsContent({
     useEffect(() => {
         writeCompatLocalStorage("wfa_place_keep_selection", String(placeKeepSelection));
     }, [placeKeepSelection]);
+
+    useEffect(() => {
+        const sync = () => setGenSettings(readGenResultSettings());
+        window.addEventListener(GEN_RESULT_SETTINGS_CHANGED, sync);
+        window.addEventListener("storage", sync);
+        return () => {
+            window.removeEventListener(GEN_RESULT_SETTINGS_CHANGED, sync);
+            window.removeEventListener("storage", sync);
+        };
+    }, []);
+
+    const handleGenSettingChange = useCallback((name, checked) => {
+        setGenSettings((prev) => ({ ...prev, [name]: checked }));
+        writeGenResultSetting(name, checked);
+        notifyGenResultSettingsChanged();
+    }, []);
 
     useEffect(() => {
         const handler = (e) => {
@@ -320,6 +337,48 @@ export function SharedInteractionSettingsContent({
                                 </button>
                             ))}
                         </div>
+                    </div>
+                </div>
+                <div className="rh-interaction-section rh-interaction-section-box">
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>生成结果显示</span>
+                            <span className="rh-interaction-desc">{genSettings.showResult ? "生成完成后在面板下方列出结果缩略图" : "生成完成后不显示缩略图与结果卡"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.showResult} onChange={(e) => handleGenSettingChange("showResult", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>点击放大查看</span>
+                            <span className="rh-interaction-desc">{genSettings.clickZoom ? "点缩略图直接打开大图，双击同样可放大" : "点缩略图只做选中，需点「放大查看」打开大图"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.clickZoom} onChange={(e) => handleGenSettingChange("clickZoom", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>置入 PS</span>
+                            <span className="rh-interaction-desc">{genSettings.placePs ? "结果卡显示「置入 PS」，一键把选中的结果放进当前文档" : "隐藏置入按钮，仅放大查看"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.placePs} onChange={(e) => handleGenSettingChange("placePs", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>粘贴 / 拖拽导入</span>
+                            <span className="rh-interaction-desc">{genSettings.pasteDrop ? "支持 Ctrl+V 粘贴图片、拖拽图片到工作框" : "关闭后只能点按钮选择图片"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.pasteDrop} onChange={(e) => handleGenSettingChange("pasteDrop", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
                     </div>
                 </div>
                 <div className="rh-interaction-section rh-interaction-section-box">

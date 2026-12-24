@@ -245,6 +245,7 @@ const photoshopCommands = {
         openDocument: "ps.commandOpenDocument",
         placeFileToCanvas: "ps.commandPlaceFileToCanvas",
         placeToDocument: "ps.commandPlaceToDocument",
+        placeImageFromSource: "ps.placeImageFromSource",
         placeFilesIntoNewGroup: "ps.commandPlaceFilesIntoNewGroup",
         placeFilesIntoNewGroupInDocument: "ps.commandPlaceFilesIntoNewGroupInDocument",
         psGaussianBlur: "ps.commandPsGaussianBlur",

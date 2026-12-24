@@ -113,9 +113,10 @@ export const template = `<style>
   .res-main{flex:1;min-height:220px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#fff;border:1px solid var(--line);overflow:hidden;margin-top:12px}
   .res-main img{max-width:100%;max-height:100%;object-fit:contain;display:block}
   .res-thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-  .res-thumbs .thumb{width:64px;height:64px;border-radius:10px;overflow:hidden;border:2px solid var(--line);cursor:pointer;background:#f1f2f4;padding:0}
+  .res-thumbs .thumb{width:84px;height:84px;border-radius:10px;overflow:hidden;border:2px solid var(--line);cursor:pointer;background:#f1f2f4;padding:0}
   .res-thumbs .thumb.on{border-color:var(--accent)}
   .res-thumbs .thumb img{width:100%;height:100%;object-fit:contain;display:block}
+  .res-count{font-size:12px;font-weight:400;color:var(--sub);margin-left:6px}
   .lightbox{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;padding:32px}
   .lightbox[hidden]{display:none}
   .lightbox img{max-width:92%;max-height:92%;border-radius:10px;object-fit:contain;box-shadow:0 10px 40px rgba(0,0,0,.6)}
@@ -309,8 +310,13 @@ export const template = `<style>
 
       <!-- ③ 结果 -->
       <div class="card result-card" data-ref="result">
-        <h2>③ 生成结果预览</h2>
+        <h2>③ 生成结果 <span class="res-count" data-ref="resMeta"></span></h2>
         <div class="res-main" data-ref="resMainBox"><img data-ref="resMain" alt="结果大图"></div>
+        <div class="tool-row res-actions">
+          <button class="ghost btn-sm" data-ref="btnResZoom" title="打开大图查看">🔍 放大查看</button>
+          <button class="ghost btn-sm" data-ref="btnResPlace" title="把选中的结果放进当前 Photoshop 文档">⤵ 置入 PS</button>
+          <span class="status" data-ref="resStatus"></span>
+        </div>
       </div>
     </div>
   </template>

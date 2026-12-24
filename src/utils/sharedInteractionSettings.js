@@ -59,3 +59,46 @@ export function readSuccessSoundFile(fallback = "") {
 export function readFailSoundFile(fallback = "") {
     return readText(FAIL_SOUND_KEY, fallback);
 }
+
+/* ---------- 生成结果展示 / 置入 PS / 粘贴拖拽导入 ---------- */
+export const GEN_SHOW_RESULT_KEY = "wfa_gen_show_result";
+export const GEN_CLICK_ZOOM_KEY = "wfa_gen_click_zoom";
+export const GEN_PLACE_PS_KEY = "wfa_gen_place_ps";
+export const GEN_PASTE_DROP_KEY = "wfa_gen_paste_drop";
+export const GEN_RESULT_SETTINGS_CHANGED = "wfa-gen-result-settings-changed";
+
+const GEN_SETTING_DEFAULTS = {
+    showResult: true,
+    clickZoom: true,
+    placePs: true,
+    pasteDrop: true,
+};
+
+export function readGenResultSettings() {
+    return {
+        showResult: readBoolean(GEN_SHOW_RESULT_KEY, GEN_SETTING_DEFAULTS.showResult),
+        clickZoom: readBoolean(GEN_CLICK_ZOOM_KEY, GEN_SETTING_DEFAULTS.clickZoom),
+        placePs: readBoolean(GEN_PLACE_PS_KEY, GEN_SETTING_DEFAULTS.placePs),
+        pasteDrop: readBoolean(GEN_PASTE_DROP_KEY, GEN_SETTING_DEFAULTS.pasteDrop),
+    };
+}
+
+export function writeGenResultSetting(name, enabled) {
+    const key = {
+        showResult: GEN_SHOW_RESULT_KEY,
+        clickZoom: GEN_CLICK_ZOOM_KEY,
+        placePs: GEN_PLACE_PS_KEY,
+        pasteDrop: GEN_PASTE_DROP_KEY,
+    }[name];
+    if (!key) return;
+    writeCompatLocalStorage(key, JSON.stringify(!!enabled));
+}
+
+export function notifyGenResultSettingsChanged(windowRef) {
+    const target = windowRef || (typeof window !== "undefined" ? window : null);
+    try {
+        target?.dispatchEvent?.(new CustomEvent(GEN_RESULT_SETTINGS_CHANGED));
+    } catch (_) {
+        // 事件派发失败不影响设置生效
+    }
+}
