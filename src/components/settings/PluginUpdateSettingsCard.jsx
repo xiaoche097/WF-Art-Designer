@@ -6,18 +6,61 @@ import { SettingsCard } from "./SettingsCard.jsx";
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
+/* 共享盘是团队实际分发渠道：能连上就优先用它，连不上再回落 GitHub */
+async function readShareRelease(versionHint) {
+    try {
+        const info = await invoke("pluginUpdate.shareRelease", versionHint ? { version: versionHint } : {});
+        if (!info || !info.ok || !info.version || !info.installerPath) return null;
+        return {
+            tag: info.tag || `v${info.version}`,
+            version: info.version,
+            installerUrl: null,
+            installerPath: info.installerPath,
+            source: "share",
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+function newerOf(share, github) {
+    if (share && !github) return share;
+    if (!share) return github ? { ...github, source: "github" } : null;
+    try {
+        return comparePluginVersions(share.version, github.version) >= 0 ? share : { ...github, source: "github" };
+    } catch (_) {
+        return share;
+    }
+}
+
+const SOURCE_TEXT = { share: "共享盘", github: "GitHub" };
+
 export function PluginUpdateSettingsCard({ active }) {
     const [busy, setBusy] = useState("");
     const [message, setMessage] = useState("");
     const [download, setDownload] = useState(null);
     const [checkedAt, setCheckedAt] = useState(null);
     const lock = useRef(false);
+    const downloadRef = useRef(null);
     const inPhotoshop = isInWebView();
+
+    const rememberDownload = useCallback((release) => {
+        downloadRef.current = release || null;
+        setDownload(release || null);
+    }, []);
 
     const openDownload = useCallback(async (release) => {
         if (!inPhotoshop) return;
+        if (release.source === "share") {
+            const result = await invoke("pluginUpdate.openShareInstaller", {
+                installerPath: release.installerPath,
+                version: release.version,
+            });
+            setMessage(`已从共享盘复制并启动 v${release.version} 安装包${result?.path ? `（${result.path}）` : ""}，按提示安装完成后重启 Photoshop。`);
+            return;
+        }
         await invoke("pluginUpdate.openInstallerDownload", release.tag);
-        setMessage(`已打开 ${release.version} 的下载。请运行下载的 EXE，安装后重启 Photoshop。`);
+        setMessage(`已打开 GitHub 上 v${release.version} 的下载。请运行下载的 EXE，安装后重启 Photoshop。`);
     }, [inPhotoshop]);
 
     const requestUpdate = useCallback(async (operation, selectedRelease) => {
@@ -25,45 +68,89 @@ export function PluginUpdateSettingsCard({ active }) {
         lock.current = true;
         setBusy(operation);
         setMessage("");
-        if (!selectedRelease) setDownload(null);
+        const target = selectedRelease || null;
+        if (!target && operation !== "download") rememberDownload(null);
         try {
-            if (selectedRelease) {
-                await openDownload(selectedRelease);
+            if (operation === "download") {
+                const release = target || downloadRef.current;
+                if (!release) {
+                    setMessage("请先检测更新，再点下载。");
+                    return;
+                }
+                await openDownload(release);
                 return;
             }
+
             const reinstall = operation === "reinstall";
-            const release = reinstall
-                ? await getInstalledPluginRelease(PLUGIN_VERSION, fetchProxy)
-                : await getLatestPluginRelease(fetchProxy);
+            let github = null;
+            try {
+                github = reinstall
+                    ? await getInstalledPluginRelease(PLUGIN_VERSION, fetchProxy)
+                    : await getLatestPluginRelease(fetchProxy);
+            } catch (error) {
+                if (!reinstall) github = null;
+                else throw error;
+            }
+            const share = await readShareRelease(reinstall ? PLUGIN_VERSION : null);
             if (operation === "check") setCheckedAt(new Date());
-            if (!release) {
-                setMessage(reinstall ? `GitHub 尚未发布当前版本 v${PLUGIN_VERSION}。` : "GitHub 尚未提供可查询的稳定版。");
+
+            if (reinstall) {
+                if (!share && !github) {
+                    setMessage(`共享盘和 GitHub 都没有 v${PLUGIN_VERSION} 的安装包。`);
+                    return;
+                }
+                const release = newerOf(share, github);
+                if (!release) {
+                    setMessage(`找不到 v${PLUGIN_VERSION} 的安装包。`);
+                    return;
+                }
+                if (comparePluginVersions(release.version, PLUGIN_VERSION) !== 0) {
+                    setMessage(`找到的版本 v${release.version} 与当前插件 v${PLUGIN_VERSION} 不一致，已停止。`);
+                    return;
+                }
+                rememberDownload(release);
+                setMessage(`已找到 v${release.version} 安装包（来源：${SOURCE_TEXT[release.source]}）。`);
+                await openDownload(release);
                 return;
             }
-            const comparison = comparePluginVersions(release.version, PLUGIN_VERSION);
+
+            if (!share && !github) {
+                setMessage("共享盘不可达，GitHub 也查不到发布（或网络受限）。");
+                return;
+            }
+            const release = newerOf(share, github);
             const version = `v${release.version}`;
-            if (!reinstall && inPhotoshop && comparison < 0) {
-                setMessage(`GitHub 最新发布版 ${version} 低于当前版本。`);
+            const comparison = comparePluginVersions(release.version, PLUGIN_VERSION);
+
+            if (inPhotoshop && comparison < 0) {
+                setMessage(`最新可用版 ${version}（${SOURCE_TEXT[release.source]}）低于当前版本 v${PLUGIN_VERSION}。`);
                 return;
             }
             if (operation === "check" && comparison <= 0) {
-                setMessage(comparison === 0 ? "当前已是最新版本。" : `GitHub 最新发布版为 ${version}。`);
+                setMessage(comparison === 0
+                    ? `当前已是最新版本 v${PLUGIN_VERSION}（检查来源：${SOURCE_TEXT[release.source]}）。`
+                    : `${version}（${SOURCE_TEXT[release.source]}）低于当前版本。`);
                 return;
             }
-            if (!release.installerUrl) {
+            if (!release.installerUrl && release.source !== "share") {
                 setMessage(`${version} 已发布，Windows 安装包尚未附上。`);
                 return;
             }
-            setDownload(release);
-            setMessage(operation === "check" ? `发现新版本 ${version}。` : `已找到 ${version} 的 Windows 安装包。`);
+            rememberDownload(release);
+            const sourceNote = (share && github && release.source === "github" && comparePluginVersions(share.version, github.version) < 0)
+                ? `（共享盘还停在 v${share.version}）`
+                : "";
+            setMessage(operation === "check"
+                ? `发现新版本 ${version}，来源：${SOURCE_TEXT[release.source]}${sourceNote}。`
+                : `已找到 ${version} 安装包，来源：${SOURCE_TEXT[release.source]}${sourceNote}。`);
             if (operation !== "check") await openDownload(release);
         } catch (error) {
-            setMessage(error.message || "操作失败，请稍后重试。");
+            setMessage(error?.message || "操作失败，请稍后重试。");
         } finally {
             lock.current = false;
             setBusy("");
         }
-    }, [inPhotoshop, openDownload]);
+    }, [inPhotoshop, openDownload, rememberDownload]);
 
     useEffect(() => {
         if (!active) return;
@@ -82,7 +169,7 @@ export function PluginUpdateSettingsCard({ active }) {
     return (
         <SettingsCard cardClass="rh-config-card wfa-plugin-update" title="插件与更新">
             <div className="wfa-plugin-update-body">
-                <span>当前{inPhotoshop ? "插件" : "预览"}版本 v{PLUGIN_VERSION}</span>
+                <span>当前{inPhotoshop ? "插件" : "预览"}版本 v{PLUGIN_VERSION}　更新优先走共享盘，连不上再用 GitHub</span>
                 <div className="wfa-plugin-update-actions">
                     <button type="button" disabled={Boolean(busy)} onClick={() => requestUpdate("check")}>
                         {busy === "check" ? "检测中…" : "检测更新"}
@@ -97,7 +184,11 @@ export function PluginUpdateSettingsCard({ active }) {
                 {message && <p role="status">{message}</p>}
                 {checkedAt && <small>最近成功查询 {checkedAt.toLocaleTimeString()}</small>}
                 {download && (inPhotoshop
-                    ? <button type="button" disabled={Boolean(busy)} onClick={() => requestUpdate("download", download)}>下载 v{download.version} 安装包</button>
+                    ? (
+                        <button type="button" disabled={Boolean(busy)} onClick={() => requestUpdate("download", download)}>
+                            {download.source === "share" ? `从共享盘安装 v${download.version}` : `下载 v${download.version} 安装包`}
+                        </button>
+                    )
                     : <a href={download.installerUrl} target="_blank" rel="noopener noreferrer">下载 v{download.version} 安装包</a>)}
                 {!inPhotoshop && <a href={PLUGIN_RELEASES_PAGE} target="_blank" rel="noopener noreferrer">GitHub Releases</a>}
             </div>

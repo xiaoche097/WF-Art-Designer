@@ -61,6 +61,59 @@ try {
 }
 
 const _notificationSubs = new Map();
+
+// 团队共享盘分发目录：每次发版都会同步到这里，更新优先走共享盘
+const WFA_SHARE_ROOT_DEFAULT = "\\\\172.21.11.221\\后期部\\美工一组\\美工助手";
+const WFA_SHARE_VERSION = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+
+function wfaShareRoot() {
+    const raw = String((typeof process !== "undefined" && process.env && process.env.WF_SHARE_DIR) || WFA_SHARE_ROOT_DEFAULT);
+    return raw.replace(/[\\/]+$/, "");
+}
+
+function wfaShareCheckVersion(root, version) {
+    const fsNode = _dynRequire ? _dynRequire("fs") : null;
+    if (!fsNode) return null;
+    const installer = root + "\\" + version + "\\exe\\WfArtAssistant-" + version + "-Installer.exe";
+    try {
+        if (!fsNode.existsSync(installer)) return null;
+        const stat = fsNode.statSync(installer);
+        return { version, tag: "v" + version, installerPath: installer, dir: root + "\\" + version, size: stat.size, mtime: stat.mtimeMs };
+    } catch (_) {
+        return null;
+    }
+}
+
+function wfaShareScanReleases(versionHint) {
+    const fsNode = _dynRequire ? _dynRequire("fs") : null;
+    if (!fsNode) return { ok: false, error: "当前环境无法检查共享盘" };
+    const root = wfaShareRoot();
+    const wanted = String(versionHint || "").replace(/^v/, "").trim();
+    if (WFA_SHARE_VERSION.test(wanted)) {
+        const exactly = wfaShareCheckVersion(root, wanted);
+        return exactly ? { ok: true, root, ...exactly } : { ok: false, error: "共享盘里没有 " + wanted + " 的安装包", version: wanted };
+    }
+    let entries = null;
+    try {
+        entries = fsNode.readdirSync(root, { withFileTypes: true });
+    } catch (e) {
+        return { ok: false, error: "共享盘不可达：" + (e?.message || String(e)) };
+    }
+    const versions = (entries || [])
+        .filter(item => item && item.isDirectory && item.isDirectory() && WFA_SHARE_VERSION.test(item.name))
+        .map(item => item.name)
+        .sort((a, b) => {
+            const pa = a.split(".").map(Number);
+            const pb = b.split(".").map(Number);
+            for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+            return 0;
+        });
+    if (!versions.length) return { ok: false, error: "共享盘里还没有版本目录" };
+    const latest = versions[versions.length - 1];
+    const found = wfaShareCheckVersion(root, latest);
+    if (!found) return { ok: false, error: "共享盘 " + latest + " 目录里没有安装包", version: latest };
+    return { ok: true, root, versions, ...found };
+}
 function wfArtAssistantNotificationEventList(events) {
     if (!Array.isArray(events)) return ["set"];
     return events.map(event => typeof event === "string" ? event : event.event);
@@ -1713,6 +1766,28 @@ export function setupBridge(webviewEl, onReady) {
                     const failure = await shell.openExternal(url, "下载 WF美工助手的 Windows 安装包");
                     if (failure) throw new Error(String(failure));
                     result = { ok: true };
+                    break;
+                }
+                // 共享盘分发：先查共享盘里的最新版本，再把安装包复制到本机临时目录后运行
+                case "pluginUpdate.shareRelease": {
+                    const [payload = {}] = args;
+                    result = wfaShareScanReleases(payload?.version);
+                    break;
+                }
+                case "pluginUpdate.openShareInstaller": {
+                    const [payload = {}] = args;
+                    const info = payload?.installerPath ? payload : wfaShareScanReleases();
+                    if (!info || !info.ok || !info.installerPath) throw new Error((info && info.error) || "共享盘里没有可用安装包");
+                    const fsNode = _dynRequire ? _dynRequire("fs") : null;
+                    const osNode = _dynRequire ? _dynRequire("os") : null;
+                    if (!fsNode || !osNode) throw new Error("当前环境无法复制安装包");
+                    const tempDir = osNode.tmpdir() + "\\wf-art-update-" + info.version;
+                    fsNode.mkdirSync(tempDir, { recursive: true });
+                    const dest = tempDir + "\\WfArtAssistant-" + info.version + "-Installer.exe";
+                    fsNode.copyFileSync(info.installerPath, dest);
+                    const failure = await shell.openPath(dest, "运行 WF美工助手 " + info.version + " 安装包");
+                    if (failure) throw new Error(String(failure));
+                    result = { ok: true, path: dest, version: info.version };
                     break;
                 }
                 case "edgePush.read":
