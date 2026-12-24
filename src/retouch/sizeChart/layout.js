@@ -42,6 +42,7 @@ export function layoutChart(secs, mobile, image, recommendation) {
   const SEP_COLOR='#565d68';
   const FONT='Arial,"Microsoft YaHei",sans-serif';
   const PS_FONT='ArialMT';
+  const PS_FONT_BOLD='Arial-BoldMT';
   const rgb=hex=>{const n=parseInt(hex.slice(1),16);return {r:(n>>16)&255,g:(n>>8)&255,b:n&255};};
   const INK_RGB=rgb(INK), SUB_RGB=rgb(SUB), WHITE_RGB=rgb('#ffffff'), BLACK_RGB=rgb('#000000');
   const px=v=>({units:'Pixels',value:v});
@@ -105,7 +106,18 @@ export function layoutChart(secs, mobile, image, recommendation) {
   function makeTextLayer(name, text, x, yBaseline, size, color, bold, justify, box, opts){
     opts=opts||{};
     const w=Math.max(1,box.right-box.left), h=Math.max(1,box.bottom-box.top);
-    const style={font:{name:PS_FONT,script:0,type:0,synthetic:0}, fontSize:size, fauxBold:!!bold, fillColor:color};
+    const style={
+      font:{name:bold?PS_FONT_BOLD:PS_FONT,script:0,type:0,synthetic:0},
+      fontSize:size,
+      fauxBold:false,
+      fauxItalic:false,
+      horizontalScale:1,
+      verticalScale:1,
+      tracking:0,
+      autoKerning:true,
+      kerning:0,
+      fillColor:color
+    };
     if(opts.leading){ style.autoLeading=false; style.leading=opts.leading; }
     // 保留文字层的像素预览，避免尚未重排文字时显示空图层。
     const canvas=mkCanvas(Math.ceil(w),Math.ceil(h),ctx=>{
