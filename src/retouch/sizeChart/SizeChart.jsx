@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { fetchProxy, photoshop } from "../../bridge/uxpBridge.js";
+import { erp as erpBridge, fetchProxy, photoshop } from "../../bridge/uxpBridge.js";
 import { storage } from "../../bridge/uxpShim.js";
 import { safeOpenExternal } from "../../utils/safeOpenExternal.js";
 import { template } from "./template.js";
@@ -13,6 +13,40 @@ async function requestLocal(url, options = {}) {
         !["3210", "3220", "3212", "3213"].includes(target.port)) throw Error("不支持的本机服务地址");
     const response = await fetchProxy(url, { timeoutMs: 45000, ...options, redirect: "error" });
     return { ...response, json: async () => JSON.parse(response.body) };
+}
+
+/* ERP 取码：插件面板里由宿主直连 ERP（不依赖本机 3213）；网页预览时回退到旧取码桥 */
+function createErpApi(connected) {
+    if (connected) return {
+        status: () => erpBridge.status(),
+        captcha: () => erpBridge.captcha(),
+        login: payload => erpBridge.login(payload),
+        saveToken: payload => erpBridge.saveToken(payload),
+        syncScan: () => erpBridge.syncScan(),
+        size: spu => erpBridge.size({ spu }),
+    };
+    const legacyUrl = "http://127.0.0.1:3213";
+    async function legacy(path, body) {
+        try {
+            const options = body
+                ? { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }
+                : {};
+            const result = await requestLocal(legacyUrl + path, options);
+            const data = await result.json();
+            if (data && data.error) return { ok: false, error: String(data.error) };
+            return Object.assign({ ok: true }, data || {});
+        } catch (error) {
+            return { ok: false, error: error.message || String(error) };
+        }
+    }
+    return {
+        status: () => legacy("/api/cred"),
+        captcha: async () => ({ ok: false, error: "网页预览无法登录 ERP，请在插件面板中操作" }),
+        login: async () => ({ ok: false, error: "网页预览无法登录 ERP，请在插件面板中操作" }),
+        saveToken: async () => ({ ok: false, error: "网页预览无法保存令牌，请在插件面板中操作" }),
+        syncScan: async () => ({ ok: false, error: "网页预览无法同步登录态，请在插件面板中操作" }),
+        size: spu => legacy("/api/size?spu=" + encodeURIComponent(spu)),
+    };
 }
 
 async function save(chart, mobile, connected, psd) {
@@ -63,7 +97,7 @@ function mountChart(scope, connected) {
     $("lightbox").onclick = event => { if (event.target === $("lightbox")) close(); };
     $("lightbox").onkeydown = event => { if (event.key === "Escape") close(); };
     const dispose = mountGeneration(scope, panel, requestLocal);
-    const readChart = mountTable(scope, panel, requestLocal);
+    const readChart = mountTable(scope, panel, requestLocal, createErpApi(connected));
     const image = $("scImg");
     $("clearImage").onclick = () => {
         image.removeAttribute("src");

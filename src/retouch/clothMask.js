@@ -124,6 +124,44 @@ export async function findClothes(frame, limit, hasManualLimit) {
     return buildClothingScope(frame, limit, atr, selfie, hasManualLimit);
 }
 
+/* SCHP-ATR 18 类标签：4 上衣 / 5 半裙 / 6 长裤 / 7 连衣裙 */
+const CATEGORY_LABEL = { upper: 4, skirt: 5, pants: 6, dress: 7 };
+/* 衣物像素占比低于该值时不做自动判定，交给用户手动选品类 */
+const CATEGORY_MIN_SHARE = 0.05;
+
+/**
+ * 用安装包内置的分割模型判定底图品类（替代已下线的本机 3212 分类服务）。
+ * 返回 { category, shares } 或 null（模型判不出足够衣物时）。
+ */
+export async function classifyGarment(frame) {
+    const { atr } = await inferClothing(frame);
+    const plane = GARMENT_EDGE * GARMENT_EDGE;
+    const counts = new Uint32Array(18);
+    for (let p = 0; p < plane; p++) {
+        let best = 0;
+        let bestScore = atr[p];
+        for (let label = 1; label < 18; label++) {
+            const score = atr[label * plane + p];
+            if (score > bestScore) { bestScore = score; best = label; }
+        }
+        counts[best]++;
+    }
+    const shares = {};
+    for (const [name, label] of Object.entries(CATEGORY_LABEL)) shares[name] = counts[label] / plane;
+    const upper = shares.upper, skirt = shares.skirt, pants = shares.pants, dress = shares.dress;
+    const lower = skirt + pants;
+    if (upper + lower + dress < CATEGORY_MIN_SHARE) return null;
+    let category;
+    if (dress >= Math.max(upper, lower) * 1.05 && dress >= 0.03) category = "裙子";
+    else if (upper >= 0.03 && lower >= 0.03 && upper >= lower * 0.6 && lower >= upper * 0.6) category = "套装";
+    else if (pants >= skirt * 1.3 && pants >= upper * 0.8) category = "裤子";
+    else if (skirt >= pants * 1.2 && skirt >= upper * 0.8) category = "裙子";
+    else if (upper >= Math.max(lower, dress)) category = "上衣";
+    else if (lower >= Math.max(upper, dress)) category = pants >= skirt ? "裤子" : "裙子";
+    else category = "上衣";
+    return { category, shares };
+}
+
 export async function findUpperGarmentSample(frame) {
     const { atr, selfie } = await inferClothing(frame);
     return buildUpperGarmentSample(frame, atr, selfie);

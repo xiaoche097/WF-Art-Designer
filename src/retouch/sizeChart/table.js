@@ -1,14 +1,14 @@
 import {fromErp, parseChart} from "./data.js";
 import {recommendations} from "./layout.js";
+import {safeOpenExternal} from "../../utils/safeOpenExternal.js";
 
 function escapeCell(value) {
   return String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 }
 
-export function mountTable(scope,panel,fetch){
+export function mountTable(scope,panel,fetch,erpApi){
   const $=id=>scope.getElementById(id);
 
-  const BRIDGE_URL="http://127.0.0.1:3213";
   let current=null;
   const selected=new Set();
   function keyOf(label){return String(label).replace(/\s*\(.*\)/,'').toLowerCase();}
@@ -377,21 +377,107 @@ export function mountTable(scope,panel,fetch){
     erpConn.textContent=text;
   }
 
+  /* ---------- ERP 登录：插件内直连，验证码由用户手填 ---------- */
+  let erpCaptchaKey='';
+  function erpMsg(text, isErr){
+    const el=$('erpLoginMsg');
+    if(!el) return;
+    el.classList.toggle('err', !!isErr);
+    el.textContent=text||'';
+  }
+  async function reloadErpCaptcha(){
+    erpMsg('正在获取验证码…');
+    try{
+      const cap=await erpApi.captcha();
+      if(!cap || !cap.image) throw Error((cap&&cap.error)||'获取验证码失败');
+      erpCaptchaKey=cap.key||'';
+      $('erpCap').src=cap.image;
+      $('erpCode').value='';
+      erpMsg('');
+    }catch(error){ erpMsg(error.message||String(error), true); }
+  }
+  async function openErpLogin(reason){
+    const box=$('erpLogin');
+    if(!box) return;
+    box.hidden=false;
+    if(reason){ erpMsg(reason, true); }
+    try{
+      const st=await erpApi.status();
+      if(st&&st.username&&!$('erpUser').value) $('erpUser').value=st.username;
+    }catch(_){}
+    await reloadErpCaptcha();
+    $('erpCode').focus();
+  }
+  async function submitErpLogin(){
+    const username=$('erpUser').value.trim();
+    const password=$('erpPass').value;
+    const captcha=$('erpCode').value.trim();
+    if(!username||!password) return erpMsg('请填写 ERP 账号和密码', true);
+    if(!captcha) return erpMsg('请填写验证码', true);
+    $('btnErpLogin').disabled=true;
+    erpMsg('正在登录…');
+    try{
+      const r=await erpApi.login({username,password,captcha,key:erpCaptchaKey});
+      if(!r||!r.ok) throw Error((r&&r.error)||'登录失败');
+      $('erpLogin').hidden=true;
+      $('erpPass').value='';
+      erpStatus.classList.remove('err');
+      erpStatus.textContent='已登录 ERP，可填写款号取码。';
+      refreshCredStatus();
+    }catch(error){
+      erpMsg(error.message||String(error), true);
+      await reloadErpCaptcha();
+    }finally{ $('btnErpLogin').disabled=false; }
+  }
+  async function saveErpToken(){
+    const token=$('erpToken').value.trim();
+    if(!token) return erpMsg('请粘贴浏览器里的 access_token', true);
+    $('btnErpToken').disabled=true;
+    try{
+      const r=await erpApi.saveToken({token});
+      if(!r||!r.ok) throw Error((r&&r.error)||'保存失败');
+      $('erpToken').value='';
+      $('erpLogin').hidden=true;
+      erpStatus.classList.remove('err');
+      erpStatus.textContent='已保存浏览器令牌，可直接取码。';
+      refreshCredStatus();
+    }catch(error){ erpMsg(error.message||String(error), true); }
+    finally{ $('btnErpToken').disabled=false; }
+  }
+
+  async function syncErpScan(){
+    $('btnErpScanSync').disabled=true;
+    erpMsg('正在读取浏览器登录态…');
+    try{
+      const r=await erpApi.syncScan();
+      if(!r||!r.ok) throw Error((r&&r.error)||'没有可用的登录态');
+      $('erpLogin').hidden=true;
+      erpStatus.classList.remove('err');
+      const exp=r.exp?('（有效期至 '+new Date(r.exp).toLocaleDateString('zh-CN')+'）'):'';
+      erpStatus.textContent='已同步浏览器登录态'+exp+'，可直接取码。';
+      refreshCredStatus();
+    }catch(error){
+      let text=error.message||String(error);
+      if(/3215/.test(text)) text='登录态同步服务未启动：请运行 scripts/zhiying-bridge/register-task.ps1';
+      erpMsg(text, true);
+    }finally{ $('btnErpScanSync').disabled=false; }
+  }
+
   async function refreshCredStatus(){
     try{
-      const r=await fetch(BRIDGE_URL+'/api/cred');
-      const d=await r.json();
-      if(d.hasToken||d.hasCred){
-        setConn('ok','● 取码桥已就绪 · 实际登录以取码为准');
-
+      const st=await erpApi.status();
+      if(st&&st.ok&&st.hasToken){
+        setConn('ok','● ERP 已登录'+(st.username?(' · '+st.username):'')+' · 取码直连 ERP');
+      }else if(st&&st.ok&&st.hasCred){
+        setConn('off','○ 已存 ERP 账号，令牌失效 · 点「ERP 登录」');
       }else{
-        setConn('off','○ 未连接 ERP');
+        setConn('off','○ 未登录 ERP · 点「ERP 登录」');
       }
-      return d;
-    }catch(e){
-      setConn('err','● 桥未连接');
+      return st;
+    }catch(error){
+      setConn('err','● ERP 不可用');
       erpStatus.classList.add('err');
-      erpStatus.textContent='请启动本机 ERP 取码桥（3213），登录后点「同步 ERP 登录」';
+      erpStatus.textContent='ERP 直连失败：'+(error.message||String(error));
       return null;
     }
   }
@@ -404,10 +490,11 @@ export function mountTable(scope,panel,fetch){
     setErpLinks(null,null);
     try{
       $('btnErpFetch').disabled=true;
-      const q=new URLSearchParams({spu});
-      const res=await fetch(BRIDGE_URL+'/api/size?'+q.toString());
-      const data=await res.json();
-      if(!res.ok||data.error) throw new Error(data.error||('HTTP '+res.status));
+      const data=await erpApi.size(spu);
+      if(!data||!data.ok){
+        if(data&&data.needLogin) openErpLogin('取码需要 ERP 登录：'+(data.error||''));
+        throw Error((data&&data.error)||'取码失败');
+      }
       fromErp(data);
       const secs=data.sections||{top:{rows:data.rows||[]},pants:{rows:[]}};
       const topRows=(secs.top&&secs.top.rows)||[];
@@ -432,17 +519,25 @@ export function mountTable(scope,panel,fetch){
       erpStatus.classList.remove('err');
       erpStatus.textContent=msg+'，请人工核对。';
     }catch(err){
-      const msg=err.message||String(err);
       erpStatus.classList.add('err');
-      const netFail=/Failed to fetch|NetworkError|502|connect|连接/i.test(msg);
-      const needCred=/未配置|账号|密码|401|登录/i.test(msg);
-      erpStatus.textContent='取码失败：'+msg+(needCred?'（请先在原工具登录，再同步 ERP 登录）':netFail?'（请先启动 ERP 取码桥 3213）':'');
+      erpStatus.textContent='取码失败：'+(err.message||String(err));
     }
     finally { $('btnErpFetch').disabled=false; }
   }
   $('btnErpFetch').addEventListener('click',fetchErp);
   $('erpSpu').addEventListener('keydown',e=>{if(e.key==='Enter')fetchErp();});
-  $('btnErpCred').onclick=()=>{ erpStatus.textContent=''; refreshCredStatus(); };
+  $('btnErpCred').onclick=()=>{ erpStatus.textContent=''; openErpLogin(); };
+  $('btnErpScanOpen').onclick=async()=>{
+    erpMsg('已打开登录页：扫码完成并保持登录后，回来点「② 我已扫码，同步登录态」。');
+    const ok=await safeOpenExternal('https://erp.gzwfkj.com/login');
+    if(!ok) erpMsg('打开浏览器失败，请手动访问 erp.gzwfkj.com/login', true);
+  };
+  $('btnErpScanSync').onclick=syncErpScan;
+  $('btnErpCapReload').onclick=()=>reloadErpCaptcha();
+  $('btnErpLogin').onclick=submitErpLogin;
+  $('btnErpToken').onclick=saveErpToken;
+  $('erpCode').addEventListener('keydown',e=>{if(e.key==='Enter')submitErpLogin();});
+  $('btnErpLoginClose').onclick=()=>{ $('erpLogin').hidden=true; };
   refreshCredStatus();
 
   scope.getElementById("sets").addEventListener('nounchange',()=>{ if(current) applySectionVisibility(); });

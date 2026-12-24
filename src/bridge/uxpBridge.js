@@ -284,6 +284,16 @@ export const shell = buildSimpleCalls({
     openPluginFile: "shell.openPluginFile",
 });
 
+/** 沃芙 ERP 取码：由插件宿主直连 erp.gzwfkj.com，不再依赖本机 3213 取码桥 */
+export const erp = {
+    status: () => invoke("erp.status"),
+    captcha: () => invoke("erp.captcha"),
+    login: payload => invoke("erp.login", payload || {}),
+    saveToken: payload => invoke("erp.token", payload || {}),
+    syncScan: () => invoke("erp.syncScan", {}),
+    size: payload => invoke("erp.size", payload || {}),
+};
+
 export function runtimeWriteLog(entries) {
     if (!hasHostEndpoint()) return Promise.resolve({ ok: false, skipped: "not_webview" });
     return call("runtime.writeLog", Array.isArray(entries) ? entries : []);

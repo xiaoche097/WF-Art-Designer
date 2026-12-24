@@ -33,6 +33,20 @@ export const template = `<style>
   .bigdz .t{font-size:14px;color:var(--sub);text-align:center;line-height:1.9}
   .bigdz input{display:none}
   .img-tabs{display:flex;gap:8px;margin-bottom:12px}
+  .img-mode{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+  .img-mode-label{font-size:12px;color:var(--sub);margin-right:2px}
+  .mode-chip{background:var(--panel2);color:var(--sub);border:1px solid var(--line);padding:5px 12px;font-size:12px;font-weight:600;border-radius:8px;cursor:pointer}
+  .mode-chip.on{background:#e8f0ff;border-color:#b8cdf5;color:#1f4fa3}
+  .ref-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .ref-grid .ref-slot{position:relative;border:1.5px dashed var(--line);border-radius:10px;background:var(--panel2);min-height:78px;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;padding:0}
+  .ref-grid .ref-slot.wide{grid-column:1/-1;min-height:170px}
+  .ref-grid .ref-slot:hover,.ref-grid .ref-slot.over{border-color:var(--accent);background:#f2f6ff}
+  .ref-grid .ref-slot img{width:100%;height:100%;object-fit:contain;display:block}
+  .ref-grid .ref-slot .slot-hint{font-size:12px;color:var(--sub);text-align:center;line-height:1.7;padding:8px}
+  .ref-grid .ref-slot .slot-tag{position:absolute;left:6px;top:6px;font-size:11px;font-weight:700;color:#1f4fa3;background:rgba(232,240,255,.92);border-radius:6px;padding:1px 6px}
+  .ref-grid .ref-slot .slot-del{position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);background:#fff;color:#c0392b;font-size:12px;line-height:1;cursor:pointer;padding:0}
+  .ref-add{grid-column:1/-1;border:1px dashed var(--line);border-radius:10px;background:none;color:var(--sub);font-size:12px;padding:8px;cursor:pointer}
+  .ref-add:hover{border-color:var(--accent);color:#1f4fa3}
   .img-tab{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);color:var(--sub);border:1px solid var(--line);padding:6px 12px;font-size:13px;font-weight:600;border-radius:9px;cursor:pointer}
   .img-tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
   .img-tab:hover{border-color:var(--accent)}
@@ -158,6 +172,17 @@ export const template = `<style>
   .erp-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
   .erp-row input[type=text]{flex:1;min-width:150px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--txt);padding:9px 12px;font-size:13px}
   .erp-token{display:flex;gap:8px;margin-bottom:8px}
+  .erp-login{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+  .erp-login-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:2px}
+  .erp-login-head strong{font-size:13px}
+  .erp-login .login-row{margin-top:8px}
+  .erp-scan-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+  .erp-scan-row .ghost{flex:1 1 150px}
+  .erp-login .sc-status{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .erp-cap{width:96px;height:36px;flex:none;object-fit:contain;border-radius:6px;background:#fff;border:1px solid var(--line)}
+  .erp-login input[type=text],.erp-login input[type=password]{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--txt);padding:9px 12px;font-size:12px}
+  .erp-token-box{margin-top:8px;font-size:12px}
+  .erp-token-box .login-row{margin-top:6px}
   .erp-token input[type=text],.erp-token input[type=password]{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--txt);padding:9px 12px;font-size:12px}
   .sc-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
   .sc-main-col{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,0.78fr);gap:14px;align-items:start}
@@ -237,7 +262,12 @@ export const template = `<style>
     <div class="grid">
       <!-- ① 底图 -->
       <div class="card" data-ref="baseCard">
-        <div class="img-tabs">
+        <div class="img-mode">
+          <span class="img-mode-label">参考图</span>
+          <button type="button" class="mode-chip on" data-ref="modeSingle" title="一张底图 + 可选线稿参考图">单图</button>
+          <button type="button" class="mode-chip" data-ref="modeMulti" title="套装可拆成上衣/裤子多张参考图">多图</button>
+        </div>
+        <div class="img-tabs" data-ref="tabsRow">
           <button type="button" class="img-tab on" data-ref="tabBase">① 底图</button>
           <button type="button" class="img-tab" data-ref="tabR2">② 底图</button>
         </div>
@@ -252,6 +282,7 @@ export const template = `<style>
           <span class="t">点击上传图片<br>或将图片拖拽到此处</span>
           <input type="file" data-ref="fileIn2" accept="image/*">
         </label>
+        <div class="ref-grid" data-ref="refGrid" hidden></div>
         <div class="preview" data-ref="prevBase"><img data-ref="imgBase" alt="底图预览"></div>
         <div class="meta" data-ref="metaBase"></div>
         <div class="svc-mini" data-ref="svcMini"></div>
@@ -321,7 +352,37 @@ export const template = `<style>
       <div class="erp-row">
         <input type="text" id="erpSpu" placeholder="输入款号，如 EZtrd136" autocomplete="off">
         <button type="button" class="ghost btn-sm" id="btnErpFetch">从 ERP 取码</button>
-        <button type="button" class="ghost btn-sm" id="btnErpCred" title="同步本机 ERP 取码桥的登录状态">同步 ERP 登录</button>
+        <button type="button" class="ghost btn-sm" id="btnErpCred" title="账号密码 + 验证码登录，或粘贴浏览器令牌">ERP 登录</button>
+      </div>
+
+      <div class="erp-login" id="erpLogin" hidden>
+        <div class="erp-login-head">
+          <strong>ERP 登录（erp.gzwfkj.com）</strong>
+          <button type="button" class="ghost btn-sm" id="btnErpLoginClose">收起</button>
+        </div>
+        <div class="erp-scan-row">
+          <button type="button" class="ghost btn-sm" id="btnErpScanOpen" title="在浏览器里完成钉钉扫码登录">① 打开 ERP 登录页</button>
+          <button type="button" class="ghost btn-sm" id="btnErpScanSync" title="读取浏览器里刚扫码得到的登录态">② 我已扫码，同步登录态</button>
+        </div>
+        <div class="login-row">
+          <input type="text" id="erpUser" placeholder="ERP 账号" autocomplete="username">
+          <input type="password" id="erpPass" placeholder="密码" autocomplete="current-password">
+        </div>
+        <div class="login-row">
+          <img id="erpCap" class="erp-cap" alt="验证码">
+          <input type="text" id="erpCode" placeholder="输入验证码" autocomplete="off" maxlength="8">
+          <button type="button" class="ghost btn-sm" id="btnErpCapReload">换一张</button>
+        </div>
+        <div class="login-row">
+          <button type="button" class="primary" id="btnErpLogin">登录 ERP</button>
+          <span class="sc-status" id="erpLoginMsg" role="status"></span>
+        </div>
+        <details class="erp-token-box"><summary>用浏览器令牌登录（免验证码）</summary>
+          <div class="login-row">
+            <input type="text" id="erpToken" placeholder="粘贴浏览器里的 access_token" autocomplete="off">
+            <button type="button" class="ghost btn-sm" id="btnErpToken">保存令牌</button>
+          </div>
+        </details>
       </div>
 
       <div class="sc-status"><span id="erpConn" class="erp-conn"></span> <span id="erpStatus"></span></div>

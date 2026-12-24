@@ -38,6 +38,7 @@ import {
     resolveFolder,
 } from "./wfArtAssistantHostFileTools.js";
 import { openNativeFolderInHost } from "./wfArtAssistantHostRuntimeTools.js";
+import { erpStatus, erpCaptcha, erpLogin, erpSaveToken, erpSyncScan, erpSize } from "./erp/erpClient.js";
 import { WFA_STORAGE_METHODS, handleWfaStorageBridgeMethod } from "./wfArtAssistantStorageBridgeHost.js";
 import {
     normalizeWfaBridgeRequest,
@@ -1787,6 +1788,30 @@ export function setupBridge(webviewEl, onReady) {
                     } catch (e) {
                         result = null;
                     }
+                    break;
+                }
+                case "erp.status": {
+                    result = await erpStatus();
+                    break;
+                }
+                case "erp.captcha": {
+                    result = await erpCaptcha();
+                    break;
+                }
+                case "erp.login": {
+                    result = await erpLogin(args[0] || {});
+                    break;
+                }
+                case "erp.token": {
+                    result = await erpSaveToken(args[0] || {});
+                    break;
+                }
+                case "erp.syncScan": {
+                    result = await erpSyncScan();
+                    break;
+                }
+                case "erp.size": {
+                    result = await erpSize(args[0] || {});
                     break;
                 }
                 case "ps.batchPlay": {

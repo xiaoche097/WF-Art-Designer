@@ -1,4 +1,5 @@
 import reference from "./reference.png";
+import { classifyGarment } from "../clothMask.js";
 
 export function mountGeneration(scope,panel,fetch){
   const $ = id => scope.getElementById(id);
@@ -57,14 +58,11 @@ export function mountGeneration(scope,panel,fetch){
     });
   }
 
-  /* ---------- 生成服务：织影 3210 / LibTV 3220 ---------- */
+  /* ---------- 生成服务：织影 3210（LibTV 3220 已下线） ---------- */
   const SVCS={
-    zp:{name:'织影', port:3210, api:'/__zp'},
-    ll:{name:'LibTV', port:3220, api:'/__ll'}
+    zp:{name:'织影', port:3210, api:'/__zp'}
   };
   let svc='zp';
-  const CLF_HOST="127.0.0.1";
-  const CLF_URL='http://'+CLF_HOST+':3212';
   function svcConf(){ return SVCS[svc]; }
   function apiPath(p){ return svcConf().api+p; }
 
@@ -75,22 +73,20 @@ export function mountGeneration(scope,panel,fetch){
     $("loginRow").hidden=true;
     svc=name;
     scope.querySelectorAll('.svc-seg').forEach(b=>b.classList.toggle('on', b.dataset.svc===name));
-    $('svcHint').textContent='模型来自 '+(name==='ll'?'LibTV 桥 3220':'织影桥 3210');
+    $('svcHint').textContent='模型来自 织影桥 3210';
     shared.models=[];
-    shared.wallet=(name==='ll')?shared.wallet:null;
     sets.forEach(s=>populateModelSelect(s));
     ping();
   }
   function buildSvcSeg(){
     const mount=sets[0]&&sets[0].el('svcSegMount'); if(!mount||mount.childElementCount) return;
-    [['zp','织影 · 3210'],['ll','LibTV · 3220']].forEach(([k,label])=>{
+    [['zp','织影 · 3210']].forEach(([k,label])=>{
       const b=document.createElement('button');
       b.type='button'; b.className='seg svc-seg'+(svc===k?' on':''); b.dataset.svc=k; b.textContent=label;
       b.addEventListener('click',()=>setSvc(k));
       mount.appendChild(b);
     });
   }
-  if($('svcStatus')) $('svcStatus').addEventListener('click',()=>{ if(svc==='ll') refreshWallet(); });
   $('svcHint').textContent='模型来自 织影桥 3210';
 
   function setStatus(msg,type){ const s=$('status'); s.textContent=msg; s.className='status '+(type||''); }
@@ -137,29 +133,121 @@ export function mountGeneration(scope,panel,fetch){
     const st={
       baseImg, origBaseImg:baseImg, baseFile: baseFile||(baseImg?('底图'+(idx+1)):null),
       ref2Img:defaultRef2, ref2File:'默认参考图', viewR2:false,
+      /* 多图模式：refs=[{img,file}]，第 0 张就是底图（套装可拆成上衣/裤子分别给图） */
+      multi:false, refs:[], refSlotCount:4,
       jobId:null, pollTimer:null, paramValues:{}, model:null,
       tagSel:{LENGTH:true,BUST:true,WAIST:true,HEM:true,SHOULDER:false},
       tagTouched:false,
       noun:'裙子'
     };
+    const MAX_REFS=9;
 
     // 底图预览（未载入底图时留空，等用户在本框拖入）
     /* 当前大框显示 / 上传哪张图：false=① 底图，true=② 底图（图二） */
     function renderActive(){
+      const multi=st.multi;
+      el('tabsRow').style.display=multi?'none':'flex';
+      el('bigdz').style.display=multi?'none':'';
+      el('refGrid').hidden=!multi;
+      el('prevBase').style.display=(!multi&&st.viewR2?!!st.ref2Img:!multi&&!!st.baseImg)?'block':'none';
+      el('bigdz').style.display=(!multi&&((st.viewR2&&st.ref2Img)||(!st.viewR2&&st.baseImg)))?'none':'';
+      el('modeSingle').classList.toggle('on',!multi);
+      el('modeMulti').classList.toggle('on',multi);
+      if(multi){ renderRefGrid(); }
       const img=st.viewR2?st.ref2Img:st.baseImg;
       const file=st.viewR2?st.ref2File:st.baseFile;
-      if(img){
-        el('bigdz').style.display='none';
-        el('imgBase').src=imgSrc(img);
-        el('prevBase').style.display='block';
-        el('metaBase').textContent=(file?file+' · ':'')+img.width+' × '+img.height;
+      if(!multi){
+        if(img){
+          el('imgBase').src=imgSrc(img);
+          el('metaBase').textContent=(file?file+' · ':'')+img.width+' × '+img.height;
+        }else{
+          el('metaBase').textContent='';
+        }
       }else{
-        el('bigdz').style.display='flex';
-        el('prevBase').style.display='none';
-        el('metaBase').textContent='';
+        const first=st.refs[0];
+        el('metaBase').textContent=first?(first.file+' · '+first.img.width+' × '+first.img.height+' · 共 '+st.refs.length+' 张'):'';
       }
       el('tabBase').classList.toggle('on',!st.viewR2);
       el('tabR2').classList.toggle('on',st.viewR2);
+    }
+
+    /* 多图模式：图一（大格=底图）+ 图二…图N + 添加参考图 */
+    function renderRefGrid(){
+      const grid=el('refGrid'); if(!grid) return;
+      grid.innerHTML='';
+      const slots=Math.max(4,Math.min(MAX_REFS,st.refSlotCount));
+      for(let i=0;i<slots;i++){
+        const ref=st.refs[i];
+        const slot=document.createElement('div');
+        slot.className='ref-slot'+(i===0?' wide':'');
+        slot.innerHTML='<span class="slot-tag">图'+['一','二','三','四','五','六','七','八','九'][i]+(i===0?' · 底图':'')+'</span>';
+        if(ref){
+          const im=document.createElement('img'); im.src=imgSrc(ref.img); im.alt='参考图'+(i+1);
+          slot.appendChild(im);
+          const del=document.createElement('button');
+          del.type='button'; del.className='slot-del'; del.textContent='×'; del.title='移除这张图';
+          del.addEventListener('click',e=>{ e.stopPropagation(); removeRef(i); });
+          slot.appendChild(del);
+        }else{
+          const hint=document.createElement('span');
+          hint.className='slot-hint';
+          hint.innerHTML='＋ 点击捕获图像<br>或拖入图片';
+          slot.appendChild(hint);
+        }
+        slot.addEventListener('click',()=>pickRefInto(i));
+        ['dragover','dragenter'].forEach(ev=>slot.addEventListener(ev,e=>{ e.preventDefault(); slot.classList.add('over'); }));
+        ['dragleave','dragend'].forEach(ev=>slot.addEventListener(ev,()=>slot.classList.remove('over')));
+        slot.addEventListener('drop',e=>{
+          e.preventDefault(); slot.classList.remove('over');
+          const f=e.dataTransfer.files&&e.dataTransfer.files[0];
+          if(f) loadRefInto(i,f);
+        });
+        grid.appendChild(slot);
+      }
+      const add=document.createElement('button');
+      add.type='button'; add.className='ref-add';
+      add.textContent=st.refSlotCount>=MAX_REFS?'已达上限 '+MAX_REFS+' 张':'＋ 添加参考图';
+      add.disabled=st.refSlotCount>=MAX_REFS;
+      add.addEventListener('click',()=>{ st.refSlotCount=Math.min(MAX_REFS,st.refSlotCount+1); renderRefGrid(); });
+      grid.appendChild(add);
+    }
+    let refPickerIndex=0;
+    const refPicker=document.createElement('input');
+    refPicker.type='file'; refPicker.accept='image/*'; refPicker.multiple=true; refPicker.style.display='none';
+    root.appendChild(refPicker);
+    function pickRefInto(i){ refPickerIndex=i; refPicker.click(); }
+    refPicker.addEventListener('change',e=>{
+      const list=Array.from(e.target.files||[]);
+      refPicker.value='';
+      list.forEach((f,k)=>loadRefInto(refPickerIndex+k,f));
+    });
+    function loadRefInto(i,file){
+      if(!file) return;
+      if(st.jobId||st.submitting) return setMaskStatus(el,'请等待生成完成再换图','warn');
+      loadImageFromFile(file,im=>{
+        while(st.refs.length<i) st.refs.push(null);
+        st.refs[i]={img:im,file:file.name};
+        st.refSlotCount=Math.min(MAX_REFS,Math.max(st.refSlotCount,i+2));
+        if(i===0){ st.baseImg=im; st.origBaseImg=im; st.baseFile=file.name; classifyBase(); }
+        renderActive();
+        setStatus('工作框 #'+(idx+1)+' 参考图 '+st.refs.filter(Boolean).length+' 张','ok');
+      });
+    }
+    function removeRef(i){
+      st.refs.splice(i,1);
+      const first=st.refs[0];
+      if(i===0){ st.baseImg=first?first.img:null; st.origBaseImg=st.baseImg; st.baseFile=first?first.file:null; }
+      renderActive();
+      if(st.refs.filter(Boolean).length===0) setMaskStatus(el,'');
+    }
+    function setMulti(on){
+      st.multi=!!on;
+      if(st.multi&&st.refs.filter(Boolean).length===0&&st.baseImg){
+        /* 切到多图时把已有底图放进图一，避免重复上传 */
+        st.refs=[{img:st.baseImg,file:st.baseFile||'底图'}];
+        st.refSlotCount=Math.max(4,st.refSlotCount);
+      }
+      renderActive();
     }
 
     /* 商品类型：单选，选中项填入提示词「图一的___」 */
@@ -187,28 +275,24 @@ export function mountGeneration(scope,panel,fetch){
       });
     }
 
-    /* 本地离线分类：识别底图品类并自动选中（服务未启动则经织影桥后台拉起，再等待就绪；失败保留手动） */
+    /* 本地离线分类：用安装包内置的 SCHP 分割模型识别底图品类并自动选中（不依赖本机 3212） */
     async function classifyBase(){
       if(!st.baseImg) return;
       const original=st.baseImg, previous=st.noun;
-      const ZP='http://'+CLF_HOST+':3210';
-      // 先唤醒分类服务（未监听则后台 detached 拉起）
-      try{ await fetch(ZP+'/__zp/clfbridge'); }catch(e){}
-      let ready=false;
-      for(let i=0;i<30;i++){
-        try{ const h=await fetch(CLF_URL+'/health'); if(h.ok){ ready=true; break; } }catch(e){}
-        await new Promise(res=>setTimeout(res,1000));
-      }
-      if(!ready) return setStatus("分类服务未连接，请手动选品类","warn"); // 服务未就绪：保留当前手动选择
-      const b64=imageDataUrl(st.baseImg);
       try{
-        const r=await fetch(CLF_URL+'/classify',{
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({b64})
-        });
-        const j=await r.json();
-        if(st.baseImg===original && st.noun===previous && j.ok && NOUNS.includes(j.category)) setNoun(j.category);
-      }catch(e){ setStatus('自动分类失败，请手动选择品类','warn'); }
+        const canvas=document.createElement('canvas');
+        canvas.width=st.baseImg.width; canvas.height=st.baseImg.height;
+        const context=canvas.getContext('2d');
+        context.drawImage(st.baseImg,0,0);
+        const frame={
+          width:canvas.width, height:canvas.height,
+          pixels:context.getImageData(0,0,canvas.width,canvas.height).data
+        };
+        const result=await classifyGarment(frame);
+        if(st.baseImg!==original || st.noun!==previous) return; // 期间已手动改品类：不覆盖
+        if(!result){ setStatus('款式图衣物占比过低，请手动选品类','warn'); return; }
+        setNoun(result.category);
+      }catch(e){ setStatus('自动品类识别失败，请手动选品类','warn'); }
     }
 
     /* 取某一段表格里当前实际显示（未被置灰/隐藏）的部位名，按表头顺序、去重；数据来自 8090 页面 DOM */
@@ -289,6 +373,8 @@ export function mountGeneration(scope,panel,fetch){
     el('prevBase').onclick=()=>el('fileIn2').click();
     el('tabBase').addEventListener('click',()=>{ st.viewR2=false; renderActive(); });
     el('tabR2').addEventListener('click',()=>{ st.viewR2=true; renderActive(); });
+    el('modeSingle').addEventListener('click',()=>setMulti(false));
+    el('modeMulti').addEventListener('click',()=>setMulti(true));
 
     /* 大上传窗口：当前选中哪张图就传哪张；拖到预览图上也能直接替换 */
     const bigdz=el('bigdz'), fileIn2=el('fileIn2'), baseCard=el('baseCard');
@@ -304,7 +390,7 @@ export function mountGeneration(scope,panel,fetch){
 
     /* ----- 参数渲染 ----- */
     const PARAM_LABEL={batchSize:'生成数量',aspectRatio:'宽高比',resolution:'分辨率',thinkingLevel:'思考强度',searchMode:'Google 搜索',imageTool:'图片工具',background:'背景',size:'尺寸',quality:'画质'};
-    const DEFAULT_PICK={aspectRatio:'2:3',resolution:'1K',batchSize:'4',thinkingLevel:'high',searchMode:'off',imageTool:'generate',background:'auto'};
+    const DEFAULT_PICK={aspectRatio:'2:3',resolution:'2K',batchSize:'4',thinkingLevel:'high',searchMode:'off',imageTool:'generate',background:'auto'};
     function renderParams(){
       const sel=el('selModel');
       const m=shared.models.find(x=>x.id===sel.value);
@@ -410,8 +496,13 @@ export function mountGeneration(scope,panel,fetch){
           if(extra.length) body.extra=extra;
           j=await api('POST',apiPath('/gen'),body,120000);
         }else{
-          const files=[await uploadRef(st.baseImg)];
-          if(st.ref2Img) files.push(await uploadRef(st.ref2Img));
+          /* 单图：底图 + 可选线稿参考；多图：图一…图N 全量上传（套装拆分用） */
+          const order=st.multi
+            ? st.refs.filter(Boolean).map(r=>r.img)
+            : [st.baseImg, ...(st.ref2Img?[st.ref2Img]:[])];
+          const files=[];
+          for(const im of order){ if(im) files.push(await uploadRef(im)); }
+          if(!files.length) throw new Error('请先载入底图');
           const body={
             prompt, modelId,
             batchSize:Number(pv.batchSize)||1,
