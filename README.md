@@ -122,6 +122,7 @@ npm run serve:web
 
 1. 同步更新 `plugin/manifest.json`、`package.json` 和锁文件的版本，构建并校验安装包。
 2. 推送源码，在本仓库创建正式 Release，使用 `vX.Y.Z` 标签，附上 `WfArtAssistant-X.Y.Z-Installer.exe` 和对应 SHA-256 文件。发布时设置为最新稳定版。
-3. 核对 [最新发布页](https://github.com/xiaoche097/WF-Art-Designer/releases/latest) 可以匿名下载，再用前一版插件的「检测更新」检查新版本。保留已发布的 EXE，以便对应版本重装。
+3. 同一个安装包同步到美工一组共享盘：`npm run release:share`（构建 + 打包 + 生成 SHA-256 + 复制到 `\\172.21.11.221\后期部\美工一组\美工助手\<版本>` + 写 `最新版-<版本>.txt`）。换共享盘位置时用环境变量 `WF_SHARE_DIR` 指定。
+4. 核对 [最新发布页](https://github.com/xiaoche097/WF-Art-Designer/releases/latest) 可以匿名下载，再用前一版插件的「检测更新」检查新版本。保留已发布的 EXE，以便对应版本重装。
 
 插件追踪的是 GitHub 的正式 Release。源码提交、草稿和预发布不会触发稳定版更新提示。[GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)

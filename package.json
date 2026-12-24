@@ -53,6 +53,7 @@
     "watch:web": "webpack --mode development --env web --watch",
     "serve:web": "node scripts/serve-web.cjs",
     "release": "npm run build:prod && node scripts/release-installer/build-public-release.cjs",
+    "release:share": "npm run release && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-installer/sync-share.ps1",
     "release:plain": "npm run build:prod && node scripts/release-installer/build-release.cjs",
     "check:plugin": "node scripts/pluginSelfCheck.cjs",
     "watch": "nodemon -w src -w plugin -w scripts -w webpack.config.js -e js,jsx,json,css,html,cjs,mjs -x npm run build:dev",
