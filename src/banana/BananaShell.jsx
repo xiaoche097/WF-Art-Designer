@@ -636,15 +636,16 @@ function BananaResultCard({ result }) {
                             onClick={() => { setSelected(index); setPlaceStatus(""); }}
                             onDoubleClick={() => { setSelected(index); setZoomed(true); }}>
                             <img src={item.src} alt={`结果 ${index + 1}`} />
-                            <span>{index + 1}</span>
+                            <span className="banana-result-num">{index + 1}</span>
                         </button>
                     ))}
                 </div>
                 <div className="banana-result-actions">
-                    <button type="button" className="ghost" onClick={() => setZoomed(true)} disabled={!picked}>🔍 放大查看</button>
-                    {settings.placePs && <button type="button" className="primary" onClick={placeOne} disabled={!picked || placing}>{placing ? "置入中…" : "⤵ 置入 PS"}</button>}
-                    {placeStatus && <span className={`status ${/已置入/.test(placeStatus) ? "ok" : /失败|关闭/.test(placeStatus) ? "err" : ""}`}>{placeStatus}</span>}
+                    <span className="banana-result-count">{picked ? `第 ${selected + 1} / ${previews.length} 张` : ""}</span>
+                    <button type="button" className="banana-result-btn" onClick={() => setZoomed(true)} disabled={!picked}>放大查看</button>
+                    {settings.placePs && <button type="button" className="banana-result-btn is-primary" onClick={placeOne} disabled={!picked || placing}>{placing ? "置入中…" : "置入 PS"}</button>}
                 </div>
+                {placeStatus && <div className={`banana-result-status ${/已置入/.test(placeStatus) ? "is-ok" : /失败|关闭/.test(placeStatus) ? "is-err" : ""}`}>{placeStatus}</div>}
             </>}
         </div>
         {zoomed && picked ? createPortal(
