@@ -97,6 +97,13 @@ async function erpRequest(path, options = {}) {
             error.body = json;
             throw error;
         }
+        /* ERP 登录失效时 HTTP 仍是 200，只在业务 code 里给 401/403；不识别就会被误报成「未找到款号」 */
+        const bodyCode = Number(json && json.code);
+        if (bodyCode === 401 || bodyCode === 403) {
+            const error = bridgeError(bodyCode, String((json && json.msg) || "请登录"));
+            error.body = json;
+            throw error;
+        }
         return json;
     } catch (error) {
         if (error.name === "AbortError") throw bridgeError(504, "ERP 请求超时，请检查网络");
@@ -233,7 +240,8 @@ export async function erpSize(payload = {}) {
     try {
         return Object.assign({ ok: true }, await fetchSize(spu, token));
     } catch (error) {
-        if (error.bridgeCode === 401) return { ok: false, needLogin: true, error: "ERP 登录已过期，请重新登录" };
+        if (error.bridgeCode === 401) return { ok: false, needLogin: true, error: "ERP 登录已过期（业务 code=401，请登录），请重新登录" };
+        if (error.bridgeCode === 403) return { ok: false, needLogin: true, error: "ERP 拒绝访问（403），请重新登录" };
         if (error.bridgeCode) return { ok: false, code: error.bridgeCode, error: error.message };
         return { ok: false, error: error.message || String(error) };
     }
