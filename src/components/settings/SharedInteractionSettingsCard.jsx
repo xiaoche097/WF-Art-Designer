@@ -380,6 +380,16 @@ export function SharedInteractionSettingsContent({
                             <span className="rh-toggle-slider" />
                         </label>
                     </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>本机上传</span>
+                            <span className="rh-interaction-desc">{genSettings.localUpload ? "把本机图片拖进图位，或把 Ctrl+V 粘贴的图片放进鼠标所在图位" : "关闭后图位只接受「捕获图像」"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.localUpload} onChange={(e) => handleGenSettingChange("localUpload", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
                 </div>
                 <div className="rh-interaction-section rh-interaction-section-box">
                     <div className="rh-interaction-row">

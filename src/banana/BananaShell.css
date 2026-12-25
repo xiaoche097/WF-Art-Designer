@@ -534,6 +534,13 @@ body.wfa-dropdown-focus-active :is(
     min-width: 0;
 }
 
+/* 本机上传：拖入文件时给图位加一圈 accent 描边，避免和换序拖拽混淆 */
+.banana-image-slot.is-file-target .xlup-main-preview {
+    outline: 1px solid var(--wf-accent, var(--accent));
+    outline-offset: 2px;
+    background: rgba(171, 196, 255, 0.10);
+}
+
 .banana-image-slot-toolbar {
     display: flex;
     align-items: center;

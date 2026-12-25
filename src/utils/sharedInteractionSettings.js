@@ -65,6 +65,7 @@ export const GEN_SHOW_RESULT_KEY = "wfa_gen_show_result";
 export const GEN_CLICK_ZOOM_KEY = "wfa_gen_click_zoom";
 export const GEN_PLACE_PS_KEY = "wfa_gen_place_ps";
 export const GEN_PASTE_DROP_KEY = "wfa_gen_paste_drop";
+export const GEN_LOCAL_UPLOAD_KEY = "wfa_gen_local_upload";
 export const GEN_RESULT_SETTINGS_CHANGED = "wfa-gen-result-settings-changed";
 
 const GEN_SETTING_DEFAULTS = {
@@ -72,6 +73,7 @@ const GEN_SETTING_DEFAULTS = {
     clickZoom: true,
     placePs: true,
     pasteDrop: true,
+    localUpload: true,
 };
 
 export function readGenResultSettings() {
@@ -80,7 +82,13 @@ export function readGenResultSettings() {
         clickZoom: readBoolean(GEN_CLICK_ZOOM_KEY, GEN_SETTING_DEFAULTS.clickZoom),
         placePs: readBoolean(GEN_PLACE_PS_KEY, GEN_SETTING_DEFAULTS.placePs),
         pasteDrop: readBoolean(GEN_PASTE_DROP_KEY, GEN_SETTING_DEFAULTS.pasteDrop),
+        localUpload: readBoolean(GEN_LOCAL_UPLOAD_KEY, GEN_SETTING_DEFAULTS.localUpload),
     };
+}
+
+/* 本机上传：允许把本机图片拖进图位、或把 Ctrl+V 粘贴的图片放进鼠标所在图位 */
+export function readLocalUploadEnabled() {
+    return readBoolean(GEN_LOCAL_UPLOAD_KEY, GEN_SETTING_DEFAULTS.localUpload);
 }
 
 export function writeGenResultSetting(name, enabled) {
@@ -89,6 +97,7 @@ export function writeGenResultSetting(name, enabled) {
         clickZoom: GEN_CLICK_ZOOM_KEY,
         placePs: GEN_PLACE_PS_KEY,
         pasteDrop: GEN_PASTE_DROP_KEY,
+        localUpload: GEN_LOCAL_UPLOAD_KEY,
     }[name];
     if (!key) return;
     writeCompatLocalStorage(key, JSON.stringify(!!enabled));

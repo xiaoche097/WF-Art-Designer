@@ -30,6 +30,7 @@ import {
     readConcurrentReturnGroupEnabled,
     readFailSoundFile,
     readGenResultSettings,
+    readLocalUploadEnabled,
     readSuccessSoundFile,
 } from "../utils/sharedInteractionSettings.js";
 import { folderFromToken, readResultFileAsDataUrl, readResultPlaceSidecar } from "../components/results/wfaResultFiles.js";
@@ -37,6 +38,7 @@ import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
+import { isLocalImageFile, localFileToBananaUpload } from "./localImageUpload.js";
 
 /* 织影中转（设置 → 本地服务 启动的 8791）默认地址：登录态在中转里，插件不需要 API Key */
 const LOCAL_RELAY_BASE_URL = "http://127.0.0.1:8791";
@@ -189,9 +191,10 @@ function bananaSlotLabel(slotKey) {
     return BANANA_IMAGE_SLOTS.find((slot) => slot.key === slotKey)?.label || "图像";
 }
 
-function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting, onCapture, onRemove, onSwap }) {
+function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting, onCapture, onRemove, onSwap, localUploadEnabled = false, onLocalFile, onHoverSlot }) {
     const dragSource = useRef(null);
     const [dropTarget, setDropTarget] = useState(null);
+    const [fileTarget, setFileTarget] = useState(null);
     const [slotCount, setSlotCount] = useState(() => {
         const lastOccupied = BANANA_REF_IMAGE_SLOTS.findLastIndex(({ key }) => hasBananaUpload(multiUploads?.[key]));
         return Math.max(BANANA_DEFAULT_IMAGE_COUNT, lastOccupied + 2);
@@ -201,6 +204,13 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
     const finishDrag = () => {
         dragSource.current = null;
         setDropTarget(null);
+        setFileTarget(null);
+    };
+
+    const droppedFile = (event) => {
+        const files = event.dataTransfer?.files;
+        if (!files || !files.length) return null;
+        return Array.from(files).find((file) => isLocalImageFile(file)) || null;
     };
 
     const renderSlot = ({ key, label }, pending, removableSlot = false) => {
@@ -215,9 +225,17 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
         return (
             <div
                 key={key}
-                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}`}
+                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}${fileTarget === key ? " is-file-target" : ""}`}
+                onMouseEnter={() => onHoverSlot?.(key)}
+                onMouseLeave={() => onHoverSlot?.(null)}
                 onDragEnd={finishDrag}
                 onDragOver={(event) => {
+                    if (localUploadEnabled && !dragSource.current && droppedFile(event)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "copy";
+                        setFileTarget(key);
+                        return;
+                    }
                     if (!canDrop()) return;
                     event.preventDefault();
                     event.dataTransfer.dropEffect = "move";
@@ -226,9 +244,17 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
                 onDragLeave={(event) => {
                     if (!event.currentTarget.contains(event.relatedTarget)) {
                         setDropTarget((target) => target === key ? null : target);
+                        setFileTarget((target) => target === key ? null : target);
                     }
                 }}
                 onDrop={(event) => {
+                    const file = localUploadEnabled && !dragSource.current ? droppedFile(event) : null;
+                    if (file) {
+                        event.preventDefault();
+                        onLocalFile?.(key, file);
+                        finishDrag();
+                        return;
+                    }
                     if (!canDrop()) return;
                     event.preventDefault();
                     onSwap(dragSource.current, key);
@@ -1049,14 +1075,38 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 <TaskStrip pages={state.pages} locked={!!state.capturing || state.submitting} runs={state.taskRuns}
                     main={state.pendingUpload} add={actions.addTask} remove={actions.removeTask} />
                 {nano3 && imageTool === "generate" && <p className="banana-background-help">有捕获图像时编辑图片，清空图像后可纯文字生图。</p>}
+                {state.localUploadEnabled && <p className="banana-background-help">本机上传已开启：把本机图片拖到图位，或鼠标停在该图位按 Ctrl+V 粘贴。</p>}
                 {state.multiImageMode ? (
                     <BananaMultiCapture
                         pendingUpload={state.pendingUpload} multiUploads={state.multiUploads}
                         capturing={state.capturing} submitting={state.submitting}
                         onCapture={actions.capture} onRemove={actions.removeCapture} onSwap={actions.swapCaptures}
+                        localUploadEnabled={state.localUploadEnabled}
+                        onLocalFile={actions.localUpload}
+                        onHoverSlot={(key) => { state.hoverSlotRef.current = key || null; }}
                     />
                 ) : (
-                    <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing || state.submitting} onCapture={actions.capture} onClear={actions.clearCapture} />
+                    <div
+                        className="banana-single-capture"
+                        onMouseEnter={() => { state.hoverSlotRef.current = BANANA_MAIN_IMAGE_SLOT; }}
+                        onMouseLeave={() => { state.hoverSlotRef.current = null; }}
+                        onDragOver={(event) => {
+                            if (!state.localUploadEnabled) return;
+                            const file = Array.from(event.dataTransfer?.files || []).find(isLocalImageFile);
+                            if (!file) return;
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = "copy";
+                        }}
+                        onDrop={(event) => {
+                            if (!state.localUploadEnabled) return;
+                            const file = Array.from(event.dataTransfer?.files || []).find(isLocalImageFile);
+                            if (!file) return;
+                            event.preventDefault();
+                            actions.localUpload(BANANA_MAIN_IMAGE_SLOT, file);
+                        }}
+                    >
+                        <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing || state.submitting} onCapture={actions.capture} onClear={actions.clearCapture} />
+                    </div>
                 )}
                 {nano3 && imageTool === "mask" && <label className="banana-mask-input">
                     <span>黑白 PNG 蒙版（白色为编辑区域）{state.maskFile?.name}</span>
@@ -1317,6 +1367,13 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     const [lastResult, setLastResult] = useState(null);
     const [capturing, setCapturing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const [localUploadEnabled, setLocalUploadEnabled] = useState(() => readLocalUploadEnabled());
+    const hoveredSlotRef = useRef(BANANA_MAIN_IMAGE_SLOT);
+    useEffect(() => {
+        const handler = () => setLocalUploadEnabled(readLocalUploadEnabled());
+        window.addEventListener(GEN_RESULT_SETTINGS_CHANGED, handler);
+        return () => window.removeEventListener(GEN_RESULT_SETTINGS_CHANGED, handler);
+    }, []);
     const [statusText, setStatusText] = pages.field("status", useState(""));
     const [probeResult, setProbeResult] = useState(null);
     const runControllers = useRef(new Map());
@@ -1478,6 +1535,52 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         } catch (error) { pushStatus(`捕获失败：${error?.message || error}`, 5000); }
         finally { setCapturing(false); }
     }, [captureFormat, capturing, clearCapture, confirmCaptureSelection, multiUploads, pendingUpload, pushStatus, setMultiUploads, setPendingUpload, sharedSettings.uploadLongEdgeMax]);
+
+    const applyLocalUpload = useCallback(async (slotKey, file) => {
+        if (!readLocalUploadEnabled()) {
+            pushStatus("本机上传已在「设置 → 交互」里关闭", 2500);
+            return;
+        }
+        if (!file || !isLocalImageFile(file)) return pushStatus("只支持 PNG / JPG / WEBP 等图片文件", 3000);
+        if (capturing || submitBusyRef.current) return;
+        const key = slotKey || BANANA_MAIN_IMAGE_SLOT;
+        const previous = key === BANANA_MAIN_IMAGE_SLOT ? pendingUpload : multiUploads?.[key];
+        try {
+            const item = await localFileToBananaUpload(file, { maxEdge: Number(sharedSettings.uploadLongEdgeMax) || 0 });
+            releaseUploadRecord(previous);
+            if (key === BANANA_MAIN_IMAGE_SLOT) setPendingUpload(item);
+            else setMultiUploads((current) => ({ ...(current || {}), [key]: item }));
+            pushStatus(`${bananaSlotLabel(key)}已本机上传：${item.fileName}`, 2200);
+        } catch (error) {
+            pushStatus(`本机图片读取失败：${error?.message || error}`, 4500);
+        }
+    }, [capturing, multiUploads, pendingUpload, pushStatus, setMultiUploads, setPendingUpload, sharedSettings.uploadLongEdgeMax]);
+
+    /* 本机上传：Ctrl+V 把剪贴板里的图片放进鼠标所在图位（没悬停过就放主图位/第一个空位） */
+    useEffect(() => {
+        if (!localUploadEnabled || activeProduct !== "banana" || !isHome) return undefined;
+        const handler = (event) => {
+            const target = event.target;
+            const tag = String(target?.tagName || "").toLowerCase();
+            if ((tag === "input" || tag === "textarea") && !target?.closest?.(".banana-image-slot")) return;
+            const items = event.clipboardData?.items;
+            if (!items) return;
+            let file = null;
+            for (const item of items) {
+                if (!item?.type || !item.type.startsWith("image/")) continue;
+                file = item.getAsFile();
+                if (file) break;
+            }
+            if (!file) return;
+            event.preventDefault();
+            const fallback = multiImageMode
+                ? (BANANA_REF_IMAGE_SLOTS.find(({ key }) => !hasBananaUpload(multiUploads?.[key]))?.key || BANANA_REF_IMAGE_SLOTS[0].key)
+                : BANANA_MAIN_IMAGE_SLOT;
+            applyLocalUpload(hoveredSlotRef.current || fallback, file);
+        };
+        document.addEventListener("paste", handler);
+        return () => document.removeEventListener("paste", handler);
+    }, [applyLocalUpload, localUploadEnabled, multiImageMode, multiUploads, activeProduct, isHome]);
 
     const enqueueAutoPlace = useCallback((savedFileNames, groupName, bounds, placeToken, docId, options = {}) => {
         const prev = autoPlaceQueueRef.current.catch(() => {});
@@ -1731,8 +1834,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     };
     const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, layeredPrompt, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
-    const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, hoverSlotRef: hoveredSlotRef, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
+    const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, localUpload: applyLocalUpload, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />
