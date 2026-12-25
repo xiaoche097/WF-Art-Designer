@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { editModelSource, sameModelSource, saveModelCatalog } from "./modelCatalog.js";
 import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { WorkspaceSectionHeader } from "../components/shared/WorkspaceSectionHeader.jsx";
 import { createPortal } from "react-dom";
@@ -14,7 +15,7 @@ import { CustomSelect } from "../components/CustomSelect.jsx";
 import { TaskPreviewThumb } from "../components/shared/TaskPreviewLightbox.jsx";
 import { IconTrash } from "../components/results/WfaResultIcons.jsx";
 import { SettingsCard } from "../components/settings/SettingsCard.jsx";
-import { RhImagePreviewField } from "../runninghub/ui/RhImagePreviewField.jsx";
+import { BananaImageField } from "./BananaImageField.jsx";
 import { normalizeRhImageLongEdgeMax } from "../runninghub/rhImageLongEdge.js";
 import { RH_PS_CAPTURE_JPEG_QUALITY, base64ByteLength, normalizeRhUploadImageFormat, rhCaptureFileName, stripBase64FromDataUrl } from "../runninghub/ui/wfaRhWorkPanelLogic.js";
 import { RESULT_WORKBENCH_BANANA, getEffectiveResultFolderToken } from "../utils/resultFolderTokens.js";
@@ -38,7 +39,7 @@ import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
-import { isLocalImageFile, localFileToBananaUpload, pickImagePathFromTransfer, pickLocalImageFile, readClipboardImageFromAgent, uploadRecordFromClipboardImage, uploadRecordFromHostPayload, uploadRecordFromResultImage } from "./localImageUpload.js";
+import { isLocalImageFile, localFileToBananaUpload, canDropImage, droppedImage, readClipboardImageFromAgent, uploadRecordFromClipboardImage, uploadRecordFromHostPayload, uploadRecordFromResultImage } from "./localImageUpload.js";
 
 /* 织影中转（设置 → 本地服务 启动的 8791）默认地址：登录态在中转里，插件不需要 API Key */
 const LOCAL_RELAY_BASE_URL = "http://127.0.0.1:8791";
@@ -191,32 +192,65 @@ function bananaSlotLabel(slotKey) {
     return BANANA_IMAGE_SLOTS.find((slot) => slot.key === slotKey)?.label || "图像";
 }
 
-function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting, onCapture, onRemove, onSwap, onPickFile, onUseResult, localUploadEnabled = false, onLocalFile, onHoverSlot }) {
+function useImageDrop(enabled, locked, onLocalFile, onUseResult) {
+    const [target, setTarget] = useState(null);
+    const expiry = useRef(null);
+    useEffect(() => () => clearTimeout(expiry.current), []);
+    return (key, occupied) => {
+        const over = event => {
+            if (!bananaResultDrag.current && !(enabled && canDropImage(event.dataTransfer))) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = locked ? "none" : "copy";
+            setTarget(locked ? null : key);
+            // 外部拖动被取消时，WebView 可能没有 dragleave 或 dragend。
+            clearTimeout(expiry.current);
+            expiry.current = setTimeout(() => setTarget(null), 900);
+        };
+        return {
+            "data-file-target": target === key && !locked ? (occupied ? "replace" : "import") : undefined,
+            onDragEnter: over,
+            onDragOver: over,
+            onDragLeave(event) {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setTarget(current => current === key ? null : current);
+                }
+            },
+            onDrop(event) {
+                clearTimeout(expiry.current);
+                setTarget(null);
+                if (!bananaResultDrag.current && !enabled) return;
+                event.preventDefault();
+                if (locked) return;
+                if (bananaResultDrag.current) {
+                    const payload = bananaResultDrag.current;
+                    bananaResultDrag.current = null;
+                    onUseResult(key, payload);
+                } else {
+                    onLocalFile(key, droppedImage(event.dataTransfer));
+                }
+            },
+        };
+    };
+}
+
+function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting, onCapture, onRemove, onSwap, onPickFile, onUseResult, localUploadEnabled = false, onLocalFile, onPasteImage }) {
     const dragSource = useRef(null);
     const [dropTarget, setDropTarget] = useState(null);
-    const [fileTarget, setFileTarget] = useState(null);
     const [slotCount, setSlotCount] = useState(() => {
         const lastOccupied = BANANA_REF_IMAGE_SLOTS.findLastIndex(({ key }) => hasBananaUpload(multiUploads?.[key]));
         return Math.max(BANANA_DEFAULT_IMAGE_COUNT, lastOccupied + 2);
     });
     const locked = !!(capturing || submitting);
 
+    const imageDrop = useImageDrop(localUploadEnabled, locked, onLocalFile, onUseResult);
     const finishDrag = () => {
         dragSource.current = null;
         setDropTarget(null);
-        setFileTarget(null);
-    };
-
-    const droppedFile = (event) => {
-        const file = pickLocalImageFile(event.dataTransfer?.files);
-        if (file) return file;
-        /* UXP 有时不给 files，只给 uri-list 路径 */
-        const byPath = pickImagePathFromTransfer(event.dataTransfer);
-        return byPath ? { nativePath: byPath.path } : null;
     };
 
     const renderSlot = ({ key, label }, pending, removableSlot = false) => {
         const occupied = hasBananaUpload(pending);
+        const drop = imageDrop(key, occupied);
         const canDrag = !locked && occupied;
         const canDrop = () => canDrag && dragSource.current && dragSource.current !== key;
         const removeSlot = () => {
@@ -227,49 +261,30 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
         return (
             <div
                 key={key}
-                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}${fileTarget === key ? " is-file-target" : ""}${!occupied && localUploadEnabled && onPickFile ? " is-pick-target" : ""}`}
+                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}`}
                 onClick={(event) => {
                     if (occupied || !localUploadEnabled || !onPickFile || locked) return;
-                    /* 点空白图位直接开本机选图：UXP 不派发外部拖拽，点击就是拖拽的替代入口 */
                     if (event.target?.closest?.("button")) return;
                     onPickFile(key);
                 }}
-                onMouseEnter={() => onHoverSlot?.(key)}
-                onMouseLeave={() => onHoverSlot?.(null)}
                 onDragEnd={finishDrag}
-                onDragOver={(event) => {
-                    if (localUploadEnabled && !dragSource.current && droppedFile(event)) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "copy";
-                        setFileTarget(key);
-                        return;
-                    }
+                {...drop}
+                onDragEnter={event => { if (!dragSource.current) drop.onDragEnter(event); }}
+                onDragOver={event => {
+                    if (!dragSource.current) return drop.onDragOver(event);
                     if (!canDrop()) return;
                     event.preventDefault();
                     event.dataTransfer.dropEffect = "move";
                     setDropTarget(key);
                 }}
-                onDragLeave={(event) => {
+                onDragLeave={event => {
+                    drop.onDragLeave(event);
                     if (!event.currentTarget.contains(event.relatedTarget)) {
-                        setDropTarget((target) => target === key ? null : target);
-                        setFileTarget((target) => target === key ? null : target);
+                        setDropTarget(target => target === key ? null : target);
                     }
                 }}
-                onDrop={(event) => {
-                    if (bananaResultDrag.current) {
-                        event.preventDefault();
-                        const payload = bananaResultDrag.current;
-                        bananaResultDrag.current = null;
-                        onUseResult?.(key, payload);
-                        return;
-                    }
-                    const file = localUploadEnabled && !dragSource.current ? droppedFile(event) : null;
-                    if (file) {
-                        event.preventDefault();
-                        onLocalFile?.(key, file);
-                        finishDrag();
-                        return;
-                    }
+                onDrop={event => {
+                    if (!dragSource.current) return drop.onDrop(event);
                     if (!canDrop()) return;
                     event.preventDefault();
                     onSwap(dragSource.current, key);
@@ -291,7 +306,7 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
                         </button>
                     )}
                 </div>
-                <RhImagePreviewField
+                <BananaImageField slot={key} pasteEnabled={localUploadEnabled && !locked} onPasteImage={onPasteImage}
                     label={label}
                     pending={pending}
                     busy={capturing === key}
@@ -735,11 +750,10 @@ function BananaResultCard({ result, onUseResult, slotHint }) {
                 {onUseResult && (
                     <button type="button" className="banana-result-zoom-use" onClick={event => {
                         event.stopPropagation();
-                        const hover = slotHint?.hover?.current || null;
                         const empty = slotHint?.multi
                             ? (BANANA_REF_IMAGE_SLOTS.find(({ key }) => !hasBananaUpload(slotHint?.uploads?.[key]))?.key || BANANA_REF_IMAGE_SLOTS[0].key)
                             : BANANA_MAIN_IMAGE_SLOT;
-                        onUseResult(hover || empty, { fileName: picked.fileName, src: picked.src });
+                        onUseResult(empty, { fileName: picked.fileName, src: picked.src });
                         setZoomed(false);
                     }}>作为参考图（原图）</button>
                 )}
@@ -882,6 +896,7 @@ function BananaPromptHistoryMenu({ history, onSelect }) {
 }
 
 function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
+    const imageDrop = useImageDrop(state.localUploadEnabled, !!state.capturing || state.submitting, actions.localUpload, actions.useResult);
     const [paramsOpen, setParamsOpen] = useState(false);
     const [cardSettings, setCardSettings] = useState(() => readGenResultSettings());
     useEffect(() => {
@@ -1145,7 +1160,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 <TaskStrip pages={state.pages} locked={!!state.capturing || state.submitting} runs={state.taskRuns}
                     main={state.pendingUpload} add={actions.addTask} remove={actions.removeTask} />
                 {nano3 && imageTool === "generate" && <p className="banana-background-help">有捕获图像时编辑图片，清空图像后可纯文字生图。</p>}
-                {state.localUploadEnabled && <p className="banana-background-help">本机上传已开启：点空白图位直接选本机图片（PS 面板不支持外部拖拽），或鼠标停在该图位按 Ctrl+V 粘贴。</p>}
+                {state.localUploadEnabled && <p className="banana-background-help">拖入图片，亮框后松开。也可选本机图，或悬停按 Ctrl+V。</p>}
                 {state.multiImageMode ? (
                     <BananaMultiCapture
                         pendingUpload={state.pendingUpload} multiUploads={state.multiUploads}
@@ -1154,36 +1169,15 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                         localUploadEnabled={state.localUploadEnabled}
                         onLocalFile={actions.localUpload}
                         onUseResult={actions.useResult}
-                        onHoverSlot={(key) => { state.hoverSlotRef.current = key || null; }}
+                        onPasteImage={actions.pasteImage}
                     />
                 ) : (
                     <div
                         className="banana-single-capture"
-                        onMouseEnter={() => { state.hoverSlotRef.current = BANANA_MAIN_IMAGE_SLOT; }}
-                        onMouseLeave={() => { state.hoverSlotRef.current = null; }}
-                        onDragOver={(event) => {
-                            if (!state.localUploadEnabled) return;
-                            const file = pickLocalImageFile(event.dataTransfer?.files) || (() => { const hit = pickImagePathFromTransfer(event.dataTransfer); return hit ? { nativePath: hit.path } : null; })();
-                            if (!file) return;
-                            event.preventDefault();
-                            event.dataTransfer.dropEffect = "copy";
-                        }}
-                        onDrop={(event) => {
-                            if (bananaResultDrag.current) {
-                                event.preventDefault();
-                                const payload = bananaResultDrag.current;
-                                bananaResultDrag.current = null;
-                                actions.useResult(BANANA_MAIN_IMAGE_SLOT, payload);
-                                return;
-                            }
-                            if (!state.localUploadEnabled) return;
-                            const file = pickLocalImageFile(event.dataTransfer?.files) || (() => { const hit = pickImagePathFromTransfer(event.dataTransfer); return hit ? { nativePath: hit.path } : null; })();
-                            if (!file) return;
-                            event.preventDefault();
-                            actions.localUpload(BANANA_MAIN_IMAGE_SLOT, file);
-                        }}
+                        {...imageDrop(BANANA_MAIN_IMAGE_SLOT, hasBananaUpload(state.pendingUpload))}
                     >
-                        <RhImagePreviewField label="图像" pending={state.pendingUpload} busy={!!state.capturing || state.submitting} onCapture={actions.capture} onClear={actions.clearCapture} />
+                        <BananaImageField slot={BANANA_MAIN_IMAGE_SLOT} pasteEnabled={state.localUploadEnabled} onPasteImage={actions.pasteImage}
+                            label="图像" pending={state.pendingUpload} busy={!!state.capturing || state.submitting} onCapture={actions.capture} onClear={actions.clearCapture} />
                         {state.localUploadEnabled && (
                             <button type="button" className="banana-single-pick" disabled={!!state.capturing || state.submitting}
                                 onClick={() => actions.pickLocal(BANANA_MAIN_IMAGE_SLOT)}>从本机选择图片</button>
@@ -1281,7 +1275,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 : null}
             <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} disabled={imageTool === "upscale"} placeholder={imageTool === "upscale" ? "直接超分使用捕获的主图" : "描述想要生成或修改的图像效果..."} /></div>
         </div>
-        <BananaResultCard result={state.lastResult} onUseResult={actions.useResult} slotHint={{ hover: state.hoverSlotRef, multi: state.multiImageMode, uploads: state.multiUploads }} />
+        <BananaResultCard result={state.lastResult} onUseResult={actions.useResult} slotHint={{ multi: state.multiImageMode, uploads: state.multiUploads }} />
         {rewrite && imageTool !== "upscale" && <PromptRewrite key={rewrite.id} source={rewrite} connection={connection}
             prompt={state.prompt} labels={rewriteLabels} settings={textSettings} close={() => setRewrite(null)}
             retry={startRewrite} apply={text => {
@@ -1312,7 +1306,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     const account = provider === ZHIYING ? builtInProfile || EMPTY_PROFILE : activeCustom || EMPTY_PROFILE;
     const choices = pages.current?.choices;
     const profile = useMemo(() => {
-        const merged = choices ? { ...account, ...choices[provider] } : account;
+        const { modelCatalog, ...settings } = account;
+        const merged = choices ? { ...settings, ...choices[provider] } : settings;
         /* 织影没填 Base URL 的老配置默认走本机中转：登录在 设置→本地服务，插件这边不需要 API Key */
         if (provider === ZHIYING && !String(merged.baseUrl || "").trim()) {
             return { ...merged, baseUrl: LOCAL_RELAY_BASE_URL, protocol: OPENAI_IMAGES };
@@ -1322,14 +1317,16 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     const supplierName = provider === ZHIYING ? "织影" : profile.name.trim() || "自定义";
     const providerOptions = [ZHIYING, ...customProfiles.map((item) => item.id)];
     const providerNames = Object.fromEntries([[ZHIYING, "织影"], ...customProfiles.map((item) => [item.id, item.name.trim() || "未命名供应商"])]);
-    const [modelLists, setModelLists] = useState({});
-    const cached = modelLists[provider];
-    const modelResult = cached?.baseUrl === profile.baseUrl && cached?.protocol === profile.protocol && cached?.apiKey === profile.apiKey ? cached : null;
+    const [modelRequests, setModelRequests] = useState({});
+    const request = modelRequests[provider];
+    const catalog = Array.isArray(account.modelCatalog?.models) ? account.modelCatalog : null;
+    const modelResult = request && sameModelSource(request.source, account)
+        ? { ...catalog, pending: request.pending, error: request.error } : catalog;
     const models = modelResult?.models || [];
     const optionsByModel = modelResult?.byModel;
     const modelNames = { ...(profile.protocol !== LIBTV && isNanoBanana3(profile.model) ? { [profile.model]: NANO_BANANA_3_ID } : {}), ...modelResult?.modelNames };
     const refreshing = modelResult?.pending === true;
-    const modelRequestSequence = useRef(0);
+    const latestModelRequest = useRef(new Map());
     const patchProfile = (patch) => {
         if (provider === ZHIYING) setBuiltInProfile(patch);
         else setSavedProviders((current) => {
@@ -1345,7 +1342,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             return { ...previous, [provider]: { model, imageOptionsByModel } };
         });
     };
-    const updateProfile = (field, value) => (field === "model" ? patchSelection : patchProfile)(current => ({ ...current, [field]: value }));
+    const updateProfile = (field, value) => (field === "model" ? patchSelection : patchProfile)(current => editModelSource(current, field, value));
     const addProvider = () => {
         const id = "custom-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
         setSavedProviders((current) => [...(Array.isArray(current) ? current : []), { ...EMPTY_PROFILE, id, name: "自定义 " + (customProfiles.length + 1) }]);
@@ -1450,7 +1447,6 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     const [capturing, setCapturing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [localUploadEnabled, setLocalUploadEnabled] = useState(() => readLocalUploadEnabled());
-    const hoveredSlotRef = useRef(BANANA_MAIN_IMAGE_SLOT);
     useEffect(() => {
         const handler = () => setLocalUploadEnabled(readLocalUploadEnabled());
         window.addEventListener(GEN_RESULT_SETTINGS_CHANGED, handler);
@@ -1497,35 +1493,39 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         }, 1900);
     }, []);
 
-    const refresh = useCallback(async () => {
+    const refresh = async () => {
         if (refreshing || provider === CUSTOM) return;
-        const requestId = ++modelRequestSequence.current;
-        setModelLists((current) => ({
-            ...current,
-            [provider]: { baseUrl: config.baseUrl, protocol: config.protocol, apiKey: config.apiKey, requestId,
-                models, byModel: optionsByModel, modelNames: modelResult?.modelNames, excludedModels: modelResult?.excludedModels, pending: true },
-        }));
-        const finish = (patch) => {
-            setModelLists((current) => current[provider]?.requestId === requestId
-                ? { ...current, [provider]: { ...current[provider], ...patch, pending: false } }
-                : current);
+        const requestId = Symbol();
+        latestModelRequest.current.set(provider, requestId);
+        const setRequest = (pending, error) => {
+            setModelRequests(current => ({ ...current, [provider]: { source: account, pending, error } }));
         };
+        setRequest(true);
         try {
             const result = await fetchBananaModels(config);
-            finish({ models: result.models, byModel: result.byModel, modelNames: result.modelNames, excludedModels: result.excludedModels });
+            if (latestModelRequest.current.get(provider) !== requestId) return;
+            if (!result.models.length) {
+                const message = models.length ? "本次未返回图像模型，已保留上次列表" : "未识别到图像模型，请检查供应商或手动填写图像模型 ID";
+                setRequest(false, message);
+                pushStatus(message, 4000);
+                return;
+            }
+            patchProfile(current => saveModelCatalog(current, account, result));
+            setRequest(false);
             showProbeResult({ ok: true, latencyMs: result.latencyMs, label: result.endpointLabel });
-            pushStatus(result.models.length ? `已拉取 ${result.models.length} 个图像模型` : "未识别到图像模型，请检查供应商或手动填写图像模型 ID", 3500);
+            pushStatus(`已拉取 ${result.models.length} 个图像模型`, 3500);
         } catch (error) {
+            if (latestModelRequest.current.get(provider) !== requestId) return;
             const message = error?.message || "未能读取供应商的模型列表";
             let localRelay = false;
             try { localRelay = ["127.0.0.1", "localhost", "[::1]"].includes(new URL(config.baseUrl).hostname); } catch { localRelay = false; }
             const hint = localRelay && /ECONNREFUSED|refused|拒绝|网络|fetch|连接/i.test(message)
                 ? "（本机中转没在运行：到 设置 → 本地服务 点【启动服务】）"
                 : "";
-            finish({ error: message + hint });
+            setRequest(false, message + hint);
             pushStatus("拉取模型失败：" + message + hint, 6000);
         }
-    }, [config, models, optionsByModel, modelResult?.modelNames, modelResult?.excludedModels, provider, pushStatus, refreshing, showProbeResult]);
+    };
 
     const clearCapture = useCallback((slotKey = BANANA_MAIN_IMAGE_SLOT) => {
         const key = slotKey || BANANA_MAIN_IMAGE_SLOT;
@@ -1647,81 +1647,34 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         }
     }, [capturing, multiUploads, pendingUpload, pushStatus, setMultiUploads, setPendingUpload, sharedSettings.uploadLongEdgeMax]);
 
-    /* 本机上传：Ctrl+V 把剪贴板里的图片放进鼠标所在图位（没悬停过就放主图位/第一个空位） */
-    useEffect(() => {
-        if (!localUploadEnabled || activeProduct !== "banana" || !isHome) return undefined;
-        const targetSlot = () => hoveredSlotRef.current || (multiImageMode
-            ? (BANANA_REF_IMAGE_SLOTS.find(({ key }) => !hasBananaUpload(multiUploads?.[key]))?.key || BANANA_REF_IMAGE_SLOTS[0].key)
-            : BANANA_MAIN_IMAGE_SLOT);
-        let pasteHandled = false;
-        let agentTimer = 0;
-
-        /* UXP 面板的剪贴板里没有图片数据，改由本机 3216 服务读系统剪贴板 */
-        const fillFromClipboardAgent = async (slotKey) => {
-            const res = await readClipboardImageFromAgent();
-            if (!res.ok) {
-                pushStatus("本机复制粘贴没取到图片：" + (res.reason || ""), 3500);
-                return;
-            }
+    const pasteImage = async (slot, file) => {
+        if (!localUploadEnabled || capturing || submitBusyRef.current) return;
+        if (file) return applyLocalUpload(slot, file);
+        if (navigator.clipboard?.read) {
             try {
-                const item = uploadRecordFromClipboardImage(res);
-                const previous = slotKey === BANANA_MAIN_IMAGE_SLOT ? pendingUpload : multiUploads?.[slotKey];
-                releaseUploadRecord(previous);
-                if (slotKey === BANANA_MAIN_IMAGE_SLOT) setPendingUpload(item);
-                else setMultiUploads((current) => ({ ...(current || {}), [slotKey]: item }));
-                pushStatus(`${bananaSlotLabel(slotKey)}已从剪贴板粘贴`, 2200);
+                const items = await navigator.clipboard.read();
+                for (const item of items) {
+                    const type = item.types.find(value => value.startsWith("image/"));
+                    if (type) return applyLocalUpload(slot, await item.getType(type));
+                }
             } catch (error) {
-                pushStatus("剪贴板图片写入失败：" + (error?.message || error), 4000);
+                console.warn("当前面板无法直接读取剪贴板图片", error);
             }
-        };
-
-        const handler = (event) => {
-            const target = event.target;
-            const tag = String(target?.tagName || "").toLowerCase();
-            if ((tag === "input" || tag === "textarea") && !target?.closest?.(".banana-image-slot")) return;
-            const items = event.clipboardData?.items;
-            let file = null;
-            for (const item of items || []) {
-                if (!item?.type || !item.type.startsWith("image/")) continue;
-                file = item.getAsFile();
-                if (file) break;
-            }
-            if (file) {
-                event.preventDefault();
-                pasteHandled = true;
-                window.clearTimeout(agentTimer);
-                applyLocalUpload(targetSlot(), file);
-                return;
-            }
-            if (!isInWebView()) return;
-            event.preventDefault();
-            pasteHandled = true;
-            window.clearTimeout(agentTimer);
-            fillFromClipboardAgent(targetSlot());
-        };
-
-        /* UXP 有时连 paste 事件都不派发，退回到 Ctrl+V 按键再问本机剪贴板 */
-        const keyHandler = (event) => {
-            if (!(event.ctrlKey || event.metaKey)) return;
-            if (String(event.key || "").toLowerCase() !== "v") return;
-            const tag = String(event.target?.tagName || "").toLowerCase();
-            if ((tag === "input" || tag === "textarea") && !event.target?.closest?.(".banana-image-slot")) return;
-            if (!isInWebView()) return;
-            pasteHandled = false;
-            window.clearTimeout(agentTimer);
-            agentTimer = window.setTimeout(() => {
-                if (!pasteHandled) fillFromClipboardAgent(targetSlot());
-            }, 300);
-        };
-
-        document.addEventListener("paste", handler);
-        document.addEventListener("keydown", keyHandler);
-        return () => {
-            window.clearTimeout(agentTimer);
-            document.removeEventListener("paste", handler);
-            document.removeEventListener("keydown", keyHandler);
-        };
-    }, [applyLocalUpload, localUploadEnabled, multiImageMode, multiUploads, activeProduct, isHome]);
+        }
+        if (!isInWebView()) return pushStatus("剪贴板里没有可用的图片", 3000);
+        const res = await readClipboardImageFromAgent();
+        if (!res.ok) return pushStatus("未读到图片，请复制图片内容后重试（" + res.reason + "）", 3500);
+        try {
+            const item = uploadRecordFromClipboardImage(res);
+            const previous = slot === BANANA_MAIN_IMAGE_SLOT ? pendingUpload : multiUploads?.[slot];
+            releaseUploadRecord(previous);
+            if (slot === BANANA_MAIN_IMAGE_SLOT) setPendingUpload(item);
+            else setMultiUploads(current => ({ ...current, [slot]: item }));
+            pushStatus(bananaSlotLabel(slot) + "已从剪贴板粘贴", 2200);
+        } catch (error) {
+            pushStatus("剪贴板图片写入失败：" + error.message, 4000);
+        }
+    };
 
     /* 把生成结果的原图直接当参考图放进某个图位 */
     const useResultAsRef = useCallback((slotKey, payload) => {
@@ -2012,8 +1965,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     };
     const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, layeredPrompt, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, hoverSlotRef: hoveredSlotRef, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
-    const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, localUpload: applyLocalUpload, pickLocal: pickLocalImage, useResult: useResultAsRef, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
+    const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, localUpload: applyLocalUpload, pasteImage, pickLocal: pickLocalImage, useResult: useResultAsRef, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
         <BananaTopBar supplier={supplierName} loading={refreshing} onRefresh={refresh} isSettingsOpen={!isHome} onToggleView={() => setPage((current) => current === "home" ? "settings" : "home")} />

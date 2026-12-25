@@ -19,12 +19,30 @@ export function pickLocalImageFile(list) {
     return files.find((file) => isLocalImageFile(file)) || null;
 }
 
+// dragover 时文件内容受保护，松开后才能读取。
+export function canDropImage(transfer) {
+    return Array.from(transfer?.types || []).some(type => ["Files", "text/uri-list", "text/plain"].includes(type))
+        || Array.from(transfer?.items || []).some(item => item.kind === "file")
+        || !!transfer?.files?.length;
+}
+
+export function droppedImage(transfer) {
+    const file = pickLocalImageFile(transfer?.files);
+    if (file) return file;
+    for (const item of Array.from(transfer?.items || [])) {
+        const image = item.kind === "file" && item.getAsFile?.();
+        if (isLocalImageFile(image)) return image;
+    }
+    const hit = pickImagePathFromTransfer(transfer);
+    return hit ? { nativePath: hit.path } : null;
+}
+
 /* UXP 里 dataTransfer 可能只给 uri-list（本机文件路径） */
 export function pickImagePathFromTransfer(dataTransfer) {
     try {
         const uri = String(dataTransfer?.getData?.("text/uri-list") || "").split(/\r?\n/).find(Boolean) || "";
-        if (uri) {
-            const path = decodeURIComponent(uri.replace(/^file:\/\//i, ""));
+        if (/^file:\/\/\//i.test(uri)) {
+            const path = decodeURIComponent(uri.slice(7)).replace(/^\/(?=[a-z]:\/)/i, "");
             if (/\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(path)) return { path };
         }
         const text = String(dataTransfer?.getData?.("text/plain") || "").trim();
