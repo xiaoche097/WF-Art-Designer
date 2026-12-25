@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { pluginDir, registrationCode } = require("./uxp-registration.cjs");
@@ -50,7 +50,11 @@ function walkFiles(dir, predicate, result = []) {
 function copyDistToStage(stageDir) {
     fs.rmSync(stageDir, { recursive: true, force: true });
     fs.mkdirSync(stageDir, { recursive: true });
-    fs.cpSync(dist, stageDir, { recursive: true });
+    // 本机 fs.cpSync 复制大模型资产树会崩溃（0xC0000409），改用 robocopy。
+    const copy = spawnSync("robocopy", [
+        dist, stageDir, "/E", "/XD", "host", "/XF", "*.map", "/NFL", "/NDL", "/NJH", "/NJS", "/NP",
+    ], { stdio: "inherit" });
+    if ((copy.status ?? 0) >= 8) throw new Error("robocopy 复制 dist 失败，退出码 " + copy.status);
 
     // The webpack bundle already contains these host modules. Keeping the copied
     // source files in public packages only makes reverse engineering easier.
@@ -73,7 +77,11 @@ function stageServices(servicesStageDir) {
     const source = path.join(root, "services");
     fs.rmSync(servicesStageDir, { recursive: true, force: true });
     fs.mkdirSync(servicesStageDir, { recursive: true });
-    fs.cpSync(source, servicesStageDir, { recursive: true });
+    const svcCopy = spawnSync("robocopy", [
+        source, servicesStageDir, "/E", "/XF", "*.log", "*.pid", "config.json", "relay.log",
+        "/NFL", "/NDL", "/NJH", "/NJS", "/NP",
+    ], { stdio: "inherit" });
+    if ((svcCopy.status ?? 0) >= 8) throw new Error("robocopy 复制 services 失败，退出码 " + svcCopy.status);
 
     const nodeTarget = path.join(servicesStageDir, "node", "node.exe");
     const nodeSource = path.join(process.env.ProgramFiles || "C:\\Program Files", "nodejs", "node.exe");

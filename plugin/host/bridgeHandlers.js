@@ -4,6 +4,7 @@
 import { withReturnDocument } from "./returnDocument.js";
 import retouchHost from "./retouch/retouchHost.js";
 import edgePushHost from "./retouch/edgePushHost.js";
+import edgePushNormalHost from "./retouch/edgePushNormalHost.js";
 import clothHost from "./retouch/clothHost.js";
 import { runPsScript } from "./psScripts.js";
 import batchExportHost from "./batchExportHost.js";
@@ -1799,6 +1800,9 @@ export function setupBridge(webviewEl, onReady) {
                     break;
                 case "edgePush.apply":
                     result = await edgePushHost.apply(args[0]);
+                    break;
+                case "edgePush.normalPush":
+                    result = await edgePushNormalHost.push(args[0]);
                     break;
                 case "retouch.inspect":
                     result = await retouchHost.inspect();
