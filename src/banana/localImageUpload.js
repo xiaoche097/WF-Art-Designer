@@ -132,6 +132,32 @@ export async function readClipboardImageFromAgent(timeoutMs = 12000) {
     }
 }
 
+/* 生成结果原图拖回图位：直接用结果文件本身的完整 dataUrl，不做任何压缩 */
+export function uploadRecordFromResultImage(payload) {
+    const src = String(payload?.src || "");
+    const base64 = stripBase64FromDataUrl(src);
+    if (!base64) throw new Error("结果图为空，无法作为参考图");
+    const declared = String(payload?.mimeType || "");
+    const matched = src.match(/^data:(image\/[a-z0-9.+-]+);/i);
+    const mimeType = /^image\//i.test(declared) ? declared : (matched ? matched[1] : "image/png");
+    const width = Number(payload?.width) || 0;
+    const height = Number(payload?.height) || 0;
+    return {
+        fileName: String(payload?.fileName || "").trim() || rhCaptureFileName("banana", mimeType),
+        mimeType,
+        base64,
+        uploadSessionId: "",
+        previewBase64: "data:" + mimeType + ";base64," + base64,
+        uploadByteLength: base64ByteLength(base64),
+        uploadWidth: width,
+        uploadHeight: height,
+        aspectRatio: width > 0 && height > 0 ? width / height : null,
+        docId: null,
+        docName: "生成结果原图",
+        bounds: null,
+    };
+}
+
 /* 返回可直接放进 pendingUpload / multiUploads 的记录 */
 export async function localFileToBananaUpload(file, options = {}) {
     if (!isLocalImageFile(file)) throw new Error("只支持 PNG / JPG / WEBP 等图片文件");

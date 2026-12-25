@@ -1284,3 +1284,37 @@ body.wfa-dropdown-focus-active :is(
     outline: 1px dashed var(--wf-accent, #abc4ff);
     outline-offset: 2px;
 }
+
+/* 结果大图：滚轮缩放提示 */
+.banana-result-zoom img {
+    cursor: zoom-in;
+    transition: transform 120ms ease-out;
+    will-change: transform;
+}
+
+.banana-result-zoom-tip {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: rgba(12, 16, 28, 0.82);
+    color: var(--wf-text-dim, #b8c0d4);
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.banana-result-zoom-use {
+    position: absolute;
+    right: 16px;
+    bottom: 14px;
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid var(--wf-accent, #abc4ff);
+    border-radius: 6px;
+    background: var(--wf-field, rgba(255, 255, 255, 0.08));
+    color: var(--wf-accent, #abc4ff);
+    font-size: 12px;
+    cursor: pointer;
+}

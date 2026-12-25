@@ -66,6 +66,8 @@ export const GEN_CLICK_ZOOM_KEY = "wfa_gen_click_zoom";
 export const GEN_PLACE_PS_KEY = "wfa_gen_place_ps";
 export const GEN_PASTE_DROP_KEY = "wfa_gen_paste_drop";
 export const GEN_LOCAL_UPLOAD_KEY = "wfa_gen_local_upload";
+export const GEN_HIDE_QUEUE_KEY = "wfa_gen_hide_queue";
+export const GEN_HIDE_TEXT_KEY = "wfa_gen_hide_text";
 export const GEN_RESULT_SETTINGS_CHANGED = "wfa-gen-result-settings-changed";
 
 const GEN_SETTING_DEFAULTS = {
@@ -74,6 +76,8 @@ const GEN_SETTING_DEFAULTS = {
     placePs: true,
     pasteDrop: true,
     localUpload: true,
+    hideQueue: false,
+    hideTextAssistant: false,
 };
 
 export function readGenResultSettings() {
@@ -83,6 +87,8 @@ export function readGenResultSettings() {
         placePs: readBoolean(GEN_PLACE_PS_KEY, GEN_SETTING_DEFAULTS.placePs),
         pasteDrop: readBoolean(GEN_PASTE_DROP_KEY, GEN_SETTING_DEFAULTS.pasteDrop),
         localUpload: readBoolean(GEN_LOCAL_UPLOAD_KEY, GEN_SETTING_DEFAULTS.localUpload),
+        hideQueue: readBoolean(GEN_HIDE_QUEUE_KEY, GEN_SETTING_DEFAULTS.hideQueue),
+        hideTextAssistant: readBoolean(GEN_HIDE_TEXT_KEY, GEN_SETTING_DEFAULTS.hideTextAssistant),
     };
 }
 
@@ -98,6 +104,8 @@ export function writeGenResultSetting(name, enabled) {
         placePs: GEN_PLACE_PS_KEY,
         pasteDrop: GEN_PASTE_DROP_KEY,
         localUpload: GEN_LOCAL_UPLOAD_KEY,
+        hideQueue: GEN_HIDE_QUEUE_KEY,
+        hideTextAssistant: GEN_HIDE_TEXT_KEY,
     }[name];
     if (!key) return;
     writeCompatLocalStorage(key, JSON.stringify(!!enabled));

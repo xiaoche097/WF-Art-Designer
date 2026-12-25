@@ -390,6 +390,26 @@ export function SharedInteractionSettingsContent({
                             <span className="rh-toggle-slider" />
                         </label>
                     </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>任务队列</span>
+                            <span className="rh-interaction-desc">{genSettings.hideQueue ? "已隐藏，织影主页不再显示任务队列卡" : "在织影主页显示任务队列卡"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.hideQueue} onChange={(e) => handleGenSettingChange("hideQueue", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
+                    <div className="rh-interaction-row">
+                        <label className="rh-interaction-label">
+                            <span>文本助手</span>
+                            <span className="rh-interaction-desc">{genSettings.hideTextAssistant ? "已隐藏，织影主页不再显示文本助手" : "在织影主页显示文本助手"}</span>
+                        </label>
+                        <label className="rh-toggle">
+                            <input type="checkbox" checked={genSettings.hideTextAssistant} onChange={(e) => handleGenSettingChange("hideTextAssistant", e.target.checked)} />
+                            <span className="rh-toggle-slider" />
+                        </label>
+                    </div>
                 </div>
                 <div className="rh-interaction-section rh-interaction-section-box">
                     <div className="rh-interaction-row">
