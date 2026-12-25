@@ -56,13 +56,49 @@ internal sealed class Launcher : Form
         }
         if (args.Length == 1 && args[0] == "--diagnose")
         {
+            List<string> lines;
+            try { lines = Diagnose(); }
+            catch (Exception error)
+            {
+                LogCrash(error);
+                lines = new List<string> { Level("FAIL", "自检本身出错：" + error.GetType().Name + "：" + error.Message) };
+            }
             using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
-                foreach (var line in Diagnose()) output.WriteLine(line);
+                foreach (var line in lines) output.WriteLine(line);
             return;
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += delegate (object sender, System.Threading.ThreadExceptionEventArgs e) { ShowCrash(e.Exception); };
+        AppDomain.CurrentDomain.UnhandledException += delegate (object sender, UnhandledExceptionEventArgs e)
+        {
+            ShowCrash(e.ExceptionObject as Exception);
+        };
         Application.Run(new Launcher());
+    }
+
+    static void LogCrash(Exception error)
+    {
+        if (error == null) return;
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WF美工助手");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "launcher-crash.log"),
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " v" + LauncherVersion + Environment.NewLine + error + Environment.NewLine + Environment.NewLine);
+        }
+        catch { }
+    }
+
+    static void ShowCrash(Exception error)
+    {
+        LogCrash(error);
+        MessageBox.Show(
+            "启动器遇到一个问题，已记录到日志。\n\n" +
+            (error == null ? "未知错误" : error.GetType().Name + "：" + error.Message) +
+            "\n\n日志：%LOCALAPPDATA%\\WF美工助手\\launcher-crash.log\n可以把这份日志发给管理员。",
+            "WF 美工助手启动器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     Launcher()
@@ -203,20 +239,44 @@ internal sealed class Launcher : Form
             TextValue(entry, "path") == prefix + "\\External\\" + PluginId);
     }
 
+    static string PhotoshopProcessPath(Process process)
+    {
+        if (process != null)
+        {
+            try { return process.MainModule.FileName; }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { }
+            catch (NotSupportedException) { }
+        }
+        return FindPhotoshop();
+    }
+
     static string ReadPanelVersion(Process process)
     {
         try
         {
-            var major = process.MainModule.FileVersionInfo.FileMajorPart;
-            var storage = Path.Combine(UserUxp, "PluginsStorage", "PHSP", major.ToString());
+            var path = PhotoshopProcessPath(process);
+            var info = String.IsNullOrEmpty(path) ? null : FileVersionInfo.GetVersionInfo(path);
+            if (info == null) return "";
+            var storage = Path.Combine(UserUxp, "PluginsStorage", "PHSP", info.FileMajorPart.ToString());
             var marker = new FileInfo(Path.Combine(storage, "External", PluginId, "PluginData", MarkerName));
-            if (!marker.Exists || marker.Length > 32 || marker.LastWriteTimeUtc < process.StartTime.ToUniversalTime()) return "";
+            if (!marker.Exists || marker.Length > 32) return "";
+            if (process != null)
+            {
+                DateTime started;
+                try { started = process.StartTime.ToUniversalTime(); }
+                catch (System.ComponentModel.Win32Exception) { started = DateTime.MinValue; }
+                catch (InvalidOperationException) { started = DateTime.MinValue; }
+                if (started != DateTime.MinValue && marker.LastWriteTimeUtc < started) return "";
+            }
             var text = File.ReadAllText(marker.FullName).Trim();
             Version version;
             return Version.TryParse(text, out version) ? text : "";
         }
         catch (IOException) { return ""; }
         catch (UnauthorizedAccessException) { return ""; }
+        catch (ArgumentException) { return ""; }
+        catch (System.ComponentModel.Win32Exception) { return ""; }
     }
 
     static Process FindPhotoshopProcess()
@@ -275,7 +335,7 @@ internal sealed class Launcher : Form
             status.PhotoshopRunning = process != null;
             try
             {
-                status.PhotoshopPath = process == null ? FindPhotoshop() : process.MainModule.FileName;
+                status.PhotoshopPath = PhotoshopProcessPath(process);
                 hostVersion = ReadPhotoshopVersion(status.PhotoshopPath);
                 if (process != null) status.LoadedVersion = ReadPanelVersion(process);
             }
@@ -731,10 +791,11 @@ internal sealed class Launcher : Form
             else
             {
                 Version running = null;
-                try { running = ReadPhotoshopVersion(process.MainModule.FileName); } catch { }
+                try { running = ReadPhotoshopVersion(PhotoshopProcessPath(process)); }
+                catch { }
                 var loaded = ReadPanelVersion(process);
                 if (loaded == "")
-                    report.Add(Level("WARN", "Photoshop 正在运行（v" + running + "），但本次会话没有记录到面板加载：确认已在【增效工具 → WF美工助手】打开面板；列表里若是禁用状态先打开再重启 Photoshop。"));
+                    report.Add(Level("WARN", "Photoshop 正在运行（v" + running + "），但本次会话没有记录到面板加载：确认已在【增效工具 → WF美工助手】打开面板；列表里若是禁用状态先打开再重启 Photoshop。若 Photoshop 以管理员启动，本启动器也要用管理员权限才能读到面板状态。"));
                 else if (system.Version != null && loaded != system.Version.ToString())
                     report.Add(Level("WARN", "面板本次加载的是 v" + loaded + "，磁盘上是 v" + system.Version + "，重启 Photoshop 才会切到新版。"));
                 else
