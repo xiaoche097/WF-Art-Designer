@@ -37,6 +37,9 @@ import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
 import { GEMINI_IMAGES, OPENAI_IMAGES, fetchBananaModels, resolveBananaRunConfig, runBananaImageUntilComplete } from "./bananaApi.js";
+
+/* 织影中转（设置 → 本地服务 启动的 8791）默认地址：登录态在中转里，插件不需要 API Key */
+const LOCAL_RELAY_BASE_URL = "http://127.0.0.1:8791";
 import { bananaCancelled, retryBananaOperation } from "./bananaRetry.js";
 import { readModelImageOptions, resolveModelImageSelection } from "./imageModelOptions.js";
 import { LAYER_PROMPT, isLayerPrompt, IMAGE_TOOL_LABELS, SEARCH_LABELS, THINKING_LABELS, isNanoBanana3, NANO_BANANA_3_ID, nanoBanana3ImageOptions, nanoBanana3Tool } from "./nanoBanana3.js";
@@ -1176,7 +1179,14 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     const provider = activeCustom?.id || (selectedProvider === CUSTOM ? CUSTOM : ZHIYING);
     const account = provider === ZHIYING ? builtInProfile || EMPTY_PROFILE : activeCustom || EMPTY_PROFILE;
     const choices = pages.current?.choices;
-    const profile = useMemo(() => choices ? { ...account, ...choices[provider] } : account, [account, choices, provider]);
+    const profile = useMemo(() => {
+        const merged = choices ? { ...account, ...choices[provider] } : account;
+        /* 织影没填 Base URL 的老配置默认走本机中转：登录在 设置→本地服务，插件这边不需要 API Key */
+        if (provider === ZHIYING && !String(merged.baseUrl || "").trim()) {
+            return { ...merged, baseUrl: LOCAL_RELAY_BASE_URL, protocol: OPENAI_IMAGES };
+        }
+        return merged;
+    }, [account, choices, provider]);
     const supplierName = provider === ZHIYING ? "织影" : profile.name.trim() || "自定义";
     const providerOptions = [ZHIYING, ...customProfiles.map((item) => item.id)];
     const providerNames = Object.fromEntries([[ZHIYING, "织影"], ...customProfiles.map((item) => [item.id, item.name.trim() || "未命名供应商"])]);
@@ -1368,8 +1378,13 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             pushStatus(result.models.length ? `已拉取 ${result.models.length} 个图像模型` : "未识别到图像模型，请检查供应商或手动填写图像模型 ID", 3500);
         } catch (error) {
             const message = error?.message || "未能读取供应商的模型列表";
-            finish({ error: message });
-            pushStatus("拉取模型失败：" + message, 6000);
+            let localRelay = false;
+            try { localRelay = ["127.0.0.1", "localhost", "[::1]"].includes(new URL(config.baseUrl).hostname); } catch { localRelay = false; }
+            const hint = localRelay && /ECONNREFUSED|refused|拒绝|网络|fetch|连接/i.test(message)
+                ? "（本机中转没在运行：到 设置 → 本地服务 点【启动服务】）"
+                : "";
+            finish({ error: message + hint });
+            pushStatus("拉取模型失败：" + message + hint, 6000);
         }
     }, [config, models, optionsByModel, modelResult?.modelNames, modelResult?.excludedModels, provider, pushStatus, refreshing, showProbeResult]);
 

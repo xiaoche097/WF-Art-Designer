@@ -1,11 +1,11 @@
-﻿# 停止本机服务：按 pids 里记录的进程号结束织影中转与 ERP 同步服务
+﻿# 停止本机服务：按 pids 里记录的进程号结束织影中转、ERP 同步服务与织影桥
 $ErrorActionPreference = 'Continue'
 $Root = $PSScriptRoot
 $PidDir = Join-Path $Root 'pids'
 $LogDir = Join-Path $Root 'logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-foreach ($name in @('zhiying-relay', 'erp-agent')) {
+foreach ($name in @('zhiying-relay', 'erp-agent', 'zhiying-bridge')) {
     $file = Join-Path $PidDir "$name.pid"
     if (-not (Test-Path -LiteralPath $file)) { continue }
     $pidText = (Get-Content -LiteralPath $file -Raw).Trim()

@@ -187,10 +187,14 @@ export async function erpSyncScan() {
         let body = null;
         try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
         if (!response.ok || !body || !body.ok || !body.token) {
+            const raw = (body && body.error) || "浏览器里没有可用的 ERP 登录态";
+            const hint = /没有可用|未找到|找不到|no token/i.test(raw)
+                ? "（先在本机 Chrome 或 Edge 打开 erp.gzwfkj.com 登录一次，再点【我的已扫码，同步登录态】）"
+                : "";
             return {
                 ok: false,
                 checked: (body && body.checked) || 0,
-                error: (body && body.error) || "浏览器里没有可用的 ERP 登录态",
+                error: raw + hint,
             };
         }
         const token = String(body.token);
@@ -203,7 +207,7 @@ export async function erpSyncScan() {
             needAgent: true,
             error: aborted
                 ? "同步超时：本地登录态同步服务（3215）无响应"
-                : "本地登录态同步服务（3215）未启动，请运行 scripts/zhiying-bridge/register-task.ps1",
+                : "本地登录态同步服务（3215）未启动：到 设置 → 本地服务 点【启动服务】",
         };
     } finally {
         clearTimeout(timer);

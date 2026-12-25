@@ -58,3 +58,14 @@ Start-Service-Node -Name 'zhiying-relay' -Port 8791 -WorkDir $RelayDir -Argument
 
 # ERP 扫码登录态同步：只读本机浏览器缓存里的 ERP token，只监听 127.0.0.1
 Start-Service-Node -Name 'erp-agent' -Port 3215 -WorkDir (Join-Path $Root 'erp-agent') -Arguments @('erp-token-agent.cjs')
+
+# 织影桥（尺码表生成用的本机代理 3210）：config.json 缺了就用 example 生成，只绑 127.0.0.1
+$BridgeDir = Join-Path $Root 'zhiying-bridge'
+$BridgeConfig = Join-Path $BridgeDir 'config.json'
+if ((Test-Path -LiteralPath (Join-Path $BridgeDir 'server.js')) -and -not (Test-Path -LiteralPath $BridgeConfig)) {
+    Copy-Item -LiteralPath (Join-Path $BridgeDir 'config.example.json') -Destination $BridgeConfig -Force
+    Write-Log '已生成 zhiying-bridge\config.json（默认上游 172.21.13.26）'
+}
+if (Test-Path -LiteralPath (Join-Path $BridgeDir 'server.js')) {
+    Start-Service-Node -Name 'zhiying-bridge' -Port 3210 -WorkDir $BridgeDir -Arguments @('server.js')
+}

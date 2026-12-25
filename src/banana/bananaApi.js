@@ -29,6 +29,12 @@ export function isLocalTextGateway(config) {
     catch { return false; }
 }
 
+/* 本机中转（织影中转 8791）自己持有登录态，插件侧不需要 API Key */
+function isLocalHostAddress(value) {
+    try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(String(value || "")).hostname); }
+    catch { return false; }
+}
+
 export function resolveBananaRunConfig(config) {
     let url;
     try {
@@ -41,7 +47,7 @@ export function resolveBananaRunConfig(config) {
     }
 
     const apiKey = String(config?.apiKey || "").trim();
-    if (!apiKey && !isLocalTextGateway(config)) throw new Error(config.protocol === LIBTV ? "请先填写 libtv 访问口令" : "请先在账户管理中填写 API Key");
+    if (!apiKey && !isLocalTextGateway(config) && !isLocalHostAddress(url.href)) throw new Error(config.protocol === LIBTV ? "请先填写 libtv 访问口令" : "请先在账户管理中填写 API Key");
     if (config.protocol === LIBTV) {
         if (url.pathname !== "/") throw new Error("libtv Base URL 只填写主机和端口");
         return { ...config, baseUrl: url.origin, apiKey, protocol: LIBTV, endpointLabel: url.host };

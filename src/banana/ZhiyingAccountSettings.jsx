@@ -121,7 +121,10 @@ export function ZhiyingAccountSettings({ provider, profile, profiles, onSelect, 
             {provider !== CUSTOM && (
                 <div className="rh-key-field-card banana-key-card is-active banana-provider-fields">
                     {custom && <label className="banana-provider-field">供应商名称<input value={profile.name} onChange={field("name")} placeholder="输入供应商名称" /></label>}
-                    <label className="banana-provider-field">API Base URL<input type="url" value={profile.baseUrl} onChange={field("baseUrl")} placeholder="https://api.example.com" /></label>
+                    <label className="banana-provider-field">API Base URL<input type="url" value={profile.baseUrl} onChange={field("baseUrl")} placeholder={builtIn ? "http://127.0.0.1:8791（本机中转，留空即用）" : "https://api.example.com"} /></label>
+                    {builtIn && (
+                        <p className="banana-provider-field">织影登录在「设置 → 本地服务」里完成；Base URL 留空或填 http://127.0.0.1:8791 时走本机中转，API Key 可留空。只有直连上游才需要填上游地址和 Key。</p>
+                    )}
                     {!libtv && <div className="banana-provider-field">
                         <span id="zhiying-protocol-label">接口格式</span>
                         <div className="zhiying-segments" role="group" aria-labelledby="zhiying-protocol-label">

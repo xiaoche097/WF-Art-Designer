@@ -1,4 +1,4 @@
-﻿# 把公版发布包同步到美工一组共享盘（与 GitHub Release 并行）
+# 把公版发布包同步到美工一组共享盘（与 GitHub Release 并行）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-installer/sync-share.ps1 [-Version 2.4.68]
 param(
     [string]$Version = "",
@@ -52,7 +52,7 @@ GitHub：https://github.com/xiaoche097/WF-Art-Designer/releases/tag/v$Version
 - ccx\WfArtAssistant-$Version.ccx            用 Creative Cloud 安装
 - 每个包同目录的 .sha256 为校验文件
 
-本机服务（织影中转 8791 / ERP 登录态同步 3215）随 Installer 装到 C:\ProgramData\WF美工助手\services，自带 node.exe，开机自启；
+本机服务（织影中转 8791 / ERP 登录态同步 3215 / 织影桥 3210）随 Installer 装到 C:\ProgramData\WF美工助手\services，自带 node.exe，开机自启；
 账号密码在插件 设置 → 本地服务 里填，保存时会当场登录校验。zip / ccx 不含本机服务。
 
 安装包 SHA256：$sha

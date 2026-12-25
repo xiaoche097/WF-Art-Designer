@@ -779,7 +779,7 @@ export function mountGeneration(scope,panel,fetch){
     }catch(e){
       if(conf!==svcConf()) return;
       $('svcDot').classList.remove('on');
-      paintSvc('连不上本地代理（'+conf.name+' '+conf.port+'）：'+(e.message||e),'status err');
+      paintSvc('连不上本地代理（'+conf.name+' '+conf.port+'）：'+(e.message||e)+' · 到 设置 → 本地服务 点【启动服务】','status err');
     }
   }
 

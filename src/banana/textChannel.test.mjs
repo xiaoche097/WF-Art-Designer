@@ -19,7 +19,8 @@ test("local gateway accepts keyless chat without changing the image channel", as
     assert.equal(requests[1].url, local.baseUrl + "/chat/completions");
     assert.ok(requests.every(r => !new Headers(r.options.headers).has("authorization")));
     assert.deepEqual(JSON.parse(requests[1].options.body), { model: "auto/model", messages: [{ role: "user", content: "问题" }] });
-    assert.throws(() => resolveBananaRunConfig({ ...local, textGateway: false }), /API Key/);
+    /* 127.0.0.1 上的本机中转（织影 8791）自己持有登录态，图片通道也允许空 Key */
+    assert.ok(resolveBananaRunConfig({ ...local, textGateway: false }));
     await assert.rejects(fetchTextModels({ ...local, baseUrl: "http://192.168.0.2:3425" }), /API Key/);
     await assert.rejects(fetchTextModels({ ...local, baseUrl: "https://localhost.example.com" }), /API Key/);
     assert.equal(requests.length, 2);

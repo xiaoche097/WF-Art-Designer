@@ -69,7 +69,7 @@ export function LocalServiceSettingsCard({ active }) {
             } else if (result && result.note) {
                 setMessage(result.note);
             } else if (method === "localService.relayConfig") {
-                setMessage(`账号已保存${result && result.username ? `（${result.username}）` : ""}，登录校验通过。`);
+                setMessage(`账号已保存${result && result.username ? `（${result.username}）` : ""}，登录校验通过。织影供应商用 http://127.0.0.1:8791 拉模型，API Key 留空即可。`);
                 setForm((prev) => ({ ...prev, password: "" }));
             }
             await refresh();
