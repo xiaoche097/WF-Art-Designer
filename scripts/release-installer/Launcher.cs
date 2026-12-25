@@ -22,6 +22,7 @@ internal sealed class Launcher : Form
     const string PluginId = "WfArtAssistant";
     const string MarkerName = "launcher-panel-ready.txt";
     const string ReleaseRoot = "https://github.com/xiaoche097/WF-Art-Designer/releases/download/";
+    const string ShareRoot = @"\\172.21.11.221\后期部\美工一组\美工助手";
     static readonly string LauncherVersion = ((AssemblyInformationalVersionAttribute)
         Attribute.GetCustomAttribute(Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -32,8 +33,10 @@ internal sealed class Launcher : Form
     readonly Label panel = new Label();
     readonly Button open = new Button();
     readonly Button repair = new Button();
+    readonly Label progress = new Label();
     readonly Timer timer = new Timer();
     bool repairing;
+    string repairNote = "正在下载并校验…";
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
@@ -65,9 +68,9 @@ internal sealed class Launcher : Form
         BackColor = Color.FromArgb(245, 248, 255);
         ForeColor = Color.FromArgb(25, 38, 73);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22), ColumnCount = 1, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22), ColumnCount = 1, RowCount = 7 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (int i = 0; i < 5; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < 6; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         var title = new Label { Text = "WF 美工助手", AutoSize = true, Font = new Font(Font.FontFamily, 16, FontStyle.Bold), Margin = new Padding(0, 0, 0, 10) };
         layout.Controls.Add(title, 0, 0);
@@ -92,6 +95,11 @@ internal sealed class Launcher : Form
         actions.Controls.Add(open);
         actions.Controls.Add(repair);
         layout.Controls.Add(actions, 0, 5);
+        progress.AutoSize = true;
+        progress.ForeColor = Color.FromArgb(92, 108, 143);
+        progress.Margin = new Padding(0, 9, 0, 0);
+        progress.MaximumSize = new Size(480, 0);
+        layout.Controls.Add(progress, 0, 6);
         Controls.Add(layout);
         AcceptButton = open;
         timer.Interval = 1500;
@@ -300,7 +308,7 @@ internal sealed class Launcher : Form
             (status.LoadedVersion == status.Version || !status.Registered ? "" : "（与登记版本不同）"));
         open.Text = status.PhotoshopRunning ? "切换到 Photoshop" : "启动 Photoshop";
         open.Enabled = status.PhotoshopRunning || status.PhotoshopPath != "";
-        repair.Text = repairing ? "正在下载并校验…" : status.PluginState == "missing" ? "安装插件" : "重新安装插件";
+        repair.Text = repairing ? repairNote : status.PluginState == "missing" ? "安装插件" : "重新安装插件";
         repair.Enabled = !repairing;
     }
 
@@ -315,7 +323,51 @@ internal sealed class Launcher : Form
         }
     }
 
-    static async Task<string> DownloadInstallerAsync()
+    static bool TryReadSha(string shaFile, string fileName, out string expected)
+    {
+        expected = null;
+        try
+        {
+            var text = File.ReadAllText(shaFile).Trim();
+            var match = Regex.Match(text, @"\A([0-9a-fA-F]{64})[ \t]+([^\r\n]+)\z");
+            if (!match.Success || match.Groups[2].Value != fileName) return false;
+            expected = match.Groups[1].Value;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    static void CopyWithProgress(string source, string target, Action<double> report)
+    {
+        using (var input = File.OpenRead(source))
+        using (var output = File.Create(target))
+        {
+            var buffer = new byte[81920];
+            long total = input.Length;
+            long done = 0;
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, read);
+                done += read;
+                if (report != null && total > 0) report((double)done / total);
+            }
+        }
+    }
+
+    void SetProgress(string text)
+    {
+        repairNote = text;
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(new Action(delegate { if (!IsDisposed) progress.Text = repairNote; })); }
+            catch { }
+        }
+        else progress.Text = text;
+    }
+
+    async Task<string> DownloadInstallerAsync()
     {
         var fileName = "WfArtAssistant-" + LauncherVersion + "-Installer.exe";
         var url = ReleaseRoot + "v" + LauncherVersion + "/" + fileName;
@@ -323,33 +375,73 @@ internal sealed class Launcher : Form
             "WF美工助手", "InstallerCache");
         Directory.CreateDirectory(cache);
         var installer = Path.Combine(cache, fileName);
+        string expected;
 
-        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-        using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+        // 1) 共享盘优先：同一份包放在局域网里，直接拷比从公网下 100MB 快几个数量级
+        var shareInstaller = Path.Combine(ShareRoot, LauncherVersion, "exe", fileName);
+        if (File.Exists(shareInstaller) && TryReadSha(shareInstaller + ".sha256", fileName, out expected))
         {
+            if (CheckInstallerHash(installer, expected)) { SetProgress("本机已有同版本安装包，直接安装"); return installer; }
+            var copy = installer + ".copying";
+            SetProgress("从共享盘复制安装包…");
+            try
+            {
+                CopyWithProgress(shareInstaller, copy, delegate (double fraction)
+                {
+                    SetProgress("从共享盘复制安装包 " + (int)(fraction * 100) + "%");
+                });
+                if (!CheckInstallerHash(copy, expected)) throw new InvalidDataException("共享盘上的安装包校验失败，请让管理员重新同步。");
+                if (File.Exists(installer)) File.Delete(installer);
+                File.Move(copy, installer);
+                SetProgress("共享盘安装包已就绪，准备安装");
+                return installer;
+            }
+            finally { try { File.Delete(copy); } catch { } }
+        }
+
+        // 2) 公网兜底（共享盘不可达时），带百分比与 10 分钟超时
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+        {
+            SetProgress("读取官方校验文件…");
             var checksum = await client.GetStringAsync(url + ".sha256").ConfigureAwait(false);
             var match = Regex.Match(checksum.Trim(), @"\A([0-9a-fA-F]{64})[ \t]+([^\r\n]+)\z");
             if (!match.Success || match.Groups[2].Value != fileName)
                 throw new InvalidDataException("官方安装包校验文件格式不正确。");
-            var expected = match.Groups[1].Value;
-            if (CheckInstallerHash(installer, expected)) return installer;
+            expected = match.Groups[1].Value;
+            if (CheckInstallerHash(installer, expected)) { SetProgress("本机已有同版本安装包，直接安装"); return installer; }
 
             var download = Path.Combine(cache, Guid.NewGuid().ToString("N") + ".download");
             try
             {
-                using (var response = await client.GetAsync(url).ConfigureAwait(false))
+                using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
                 {
                     response.EnsureSuccessStatusCode();
+                    var total = response.Content.Headers.ContentLength ?? 0;
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var output = File.Create(download))
-                        await response.Content.CopyToAsync(output).ConfigureAwait(false);
+                    {
+                        var buffer = new byte[81920];
+                        long done = 0;
+                        int read;
+                        while ((read = await input.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
+                        {
+                            await output.WriteAsync(buffer, 0, read).ConfigureAwait(false);
+                            done += read;
+                            SetProgress(total > 0
+                                ? "下载安装包 " + (int)(done * 100 / total) + "%（" + (done / 1048576) + " / " + (total / 1048576) + " MB）"
+                                : "下载安装包 " + (done / 1048576) + " MB");
+                        }
+                    }
                 }
                 if (!CheckInstallerHash(download, expected))
                     throw new InvalidDataException("安装包校验失败，请重试。");
-                if (File.Exists(installer)) File.Replace(download, installer, null);
-                else File.Move(download, installer);
+                if (File.Exists(installer)) File.Delete(installer);
+                File.Move(download, installer);
+                SetProgress("下载完成，准备安装");
                 return installer;
             }
-            finally { File.Delete(download); }
+            finally { try { File.Delete(download); } catch { } }
         }
     }
 

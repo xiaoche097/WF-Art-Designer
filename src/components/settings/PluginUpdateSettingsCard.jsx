@@ -5,6 +5,16 @@ import { comparePluginVersions, getInstalledPluginRelease, getLatestPluginReleas
 import { SettingsCard } from "./SettingsCard.jsx";
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const GITHUB_TIMEOUT_MS = 10000;
+
+/* GitHub 在国内网络经常卡很久，给它一个明确上限，超时就只用共享盘结果 */
+function withTimeout(promise, ms, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 /* 共享盘是团队实际分发渠道：能连上就优先用它，连不上再回落 GitHub */
 async function readShareRelease(versionHint) {
@@ -83,16 +93,23 @@ export function PluginUpdateSettingsCard({ active }) {
 
             const reinstall = operation === "reinstall";
             let github = null;
-            try {
-                github = reinstall
-                    ? await getInstalledPluginRelease(PLUGIN_VERSION, fetchProxy)
-                    : await getLatestPluginRelease(fetchProxy);
-            } catch (error) {
-                if (!reinstall) github = null;
-                else throw error;
-            }
+            let githubNote = "";
+            setMessage(reinstall ? "正在查询共享盘安装包…" : "正在查询共享盘最新版…");
             const share = await readShareRelease(reinstall ? PLUGIN_VERSION : null);
             if (operation === "check") setCheckedAt(new Date());
+            /* 共享盘已给出结果时，GitHub 只用来防止“共享盘落后”，且必须限时，不能把操作卡在查询里 */
+            if (!share || reinstall) {
+                if (!reinstall) setMessage("正在核对 GitHub 发布…");
+                try {
+                    github = reinstall
+                        ? await withTimeout(getInstalledPluginRelease(PLUGIN_VERSION, fetchProxy), GITHUB_TIMEOUT_MS, "GitHub 查询超时")
+                        : await withTimeout(getLatestPluginRelease(fetchProxy), GITHUB_TIMEOUT_MS, "GitHub 查询超时");
+                } catch (error) {
+                    if (reinstall && !share) throw error;
+                    github = null;
+                    githubNote = "（GitHub 查询超时，已用共享盘结果）";
+                }
+            }
 
             if (reinstall) {
                 if (!share && !github) {
@@ -109,7 +126,7 @@ export function PluginUpdateSettingsCard({ active }) {
                     return;
                 }
                 rememberDownload(release);
-                setMessage(`已找到 v${release.version} 安装包（来源：${SOURCE_TEXT[release.source]}）。`);
+                setMessage(`已找到 v${release.version} 安装包（来源：${SOURCE_TEXT[release.source]}）${githubNote}。`);
                 await openDownload(release);
                 return;
             }
@@ -128,8 +145,8 @@ export function PluginUpdateSettingsCard({ active }) {
             }
             if (operation === "check" && comparison <= 0) {
                 setMessage(comparison === 0
-                    ? `当前已是最新版本 v${PLUGIN_VERSION}（检查来源：${SOURCE_TEXT[release.source]}）。`
-                    : `${version}（${SOURCE_TEXT[release.source]}）低于当前版本。`);
+                    ? `当前已是最新版本 v${PLUGIN_VERSION}（检查来源：${SOURCE_TEXT[release.source]}）${githubNote}。`
+                    : `${version}（${SOURCE_TEXT[release.source]}）低于当前版本${githubNote}。`);
                 return;
             }
             if (!release.installerUrl && release.source !== "share") {
@@ -141,8 +158,8 @@ export function PluginUpdateSettingsCard({ active }) {
                 ? `（共享盘还停在 v${share.version}）`
                 : "";
             setMessage(operation === "check"
-                ? `发现新版本 ${version}，来源：${SOURCE_TEXT[release.source]}${sourceNote}。`
-                : `已找到 ${version} 安装包，来源：${SOURCE_TEXT[release.source]}${sourceNote}。`);
+                ? `发现新版本 ${version}，来源：${SOURCE_TEXT[release.source]}${sourceNote}${githubNote}。`
+                : `已找到 ${version} 安装包，来源：${SOURCE_TEXT[release.source]}${sourceNote}${githubNote}。`);
             if (operation !== "check") await openDownload(release);
         } catch (error) {
             setMessage(error?.message || "操作失败，请稍后重试。");
