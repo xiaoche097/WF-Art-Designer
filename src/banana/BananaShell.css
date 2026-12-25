@@ -1273,3 +1273,14 @@ body.wfa-dropdown-focus-active :is(
     opacity: 0.5;
     cursor: default;
 }
+
+/* 空白图位可点击选本机图（UXP 不派发外部拖拽时的替代入口） */
+.banana-image-slot.is-pick-target {
+    cursor: pointer;
+}
+
+.banana-image-slot.is-pick-target:hover .xlup-main-preview,
+.banana-image-slot.is-pick-target:hover {
+    outline: 1px dashed var(--wf-accent, #abc4ff);
+    outline-offset: 2px;
+}

@@ -227,7 +227,13 @@ function BananaMultiCapture({ pendingUpload, multiUploads, capturing, submitting
         return (
             <div
                 key={key}
-                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}${fileTarget === key ? " is-file-target" : ""}`}
+                className={`banana-image-slot${dropTarget === key ? " is-drop-target" : ""}${fileTarget === key ? " is-file-target" : ""}${!occupied && localUploadEnabled && onPickFile ? " is-pick-target" : ""}`}
+                onClick={(event) => {
+                    if (occupied || !localUploadEnabled || !onPickFile || locked) return;
+                    /* 点空白图位直接开本机选图：UXP 不派发外部拖拽，点击就是拖拽的替代入口 */
+                    if (event.target?.closest?.("button")) return;
+                    onPickFile(key);
+                }}
                 onMouseEnter={() => onHoverSlot?.(key)}
                 onMouseLeave={() => onHoverSlot?.(null)}
                 onDragEnd={finishDrag}
@@ -1083,7 +1089,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 <TaskStrip pages={state.pages} locked={!!state.capturing || state.submitting} runs={state.taskRuns}
                     main={state.pendingUpload} add={actions.addTask} remove={actions.removeTask} />
                 {nano3 && imageTool === "generate" && <p className="banana-background-help">有捕获图像时编辑图片，清空图像后可纯文字生图。</p>}
-                {state.localUploadEnabled && <p className="banana-background-help">本机上传已开启：拖图到图位、鼠标停在该图位按 Ctrl+V，或点图位上的【本机图】选择文件。</p>}
+                {state.localUploadEnabled && <p className="banana-background-help">本机上传已开启：点空白图位直接选本机图片（PS 面板不支持外部拖拽），或鼠标停在该图位按 Ctrl+V 粘贴。</p>}
                 {state.multiImageMode ? (
                     <BananaMultiCapture
                         pendingUpload={state.pendingUpload} multiUploads={state.multiUploads}
