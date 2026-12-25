@@ -1,4 +1,4 @@
-﻿# 停止本机服务：按 pids 里记录的进程号结束织影中转、ERP 同步服务与织影桥
+# 停止本机服务：按 pids 里记录的进程号结束织影中转、ERP 同步服务与织影桥
 $ErrorActionPreference = 'Continue'
 $Root = $PSScriptRoot
 $PidDir = Join-Path $Root 'pids'

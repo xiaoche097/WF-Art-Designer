@@ -16,8 +16,41 @@ function withTimeout(promise, ms, label) {
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/* 共享盘是团队实际分发渠道：能连上就优先用它，连不上再回落 GitHub */
+/* 共享盘是团队实际分发渠道：优先让本机 3217 服务扫盘（UXP 里 require('fs') 读不了 UNC），再回落宿主 */
+const SHARE_AGENT_BASE = "http://127.0.0.1:3217";
+
+async function shareAgent(pathname, init, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(SHARE_AGENT_BASE + pathname, Object.assign({ signal: controller.signal }, init || {}));
+        if (!response.ok) return null;
+        return await response.json().catch(() => null);
+    } catch (_) {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function readShareFromAgent(versionHint) {
+    const query = versionHint ? `?version=${encodeURIComponent(versionHint)}` : "";
+    const info = await shareAgent("/check" + query, null, 8000);
+    if (!info || info.ok !== true || !info.version || !info.installerPath) return null;
+    return {
+        tag: `v${info.version}`,
+        version: info.version,
+        installerUrl: null,
+        installerPath: info.installerPath,
+        size: Number(info.size) || 0,
+        source: "share",
+        viaAgent: true,
+    };
+}
+
 async function readShareRelease(versionHint) {
+    const fromAgent = await readShareFromAgent(versionHint);
+    if (fromAgent) return fromAgent;
     try {
         const info = await invoke("pluginUpdate.shareRelease", versionHint ? { version: versionHint } : {});
         if (!info || !info.ok || !info.version || !info.installerPath) return null;
@@ -61,6 +94,41 @@ export function PluginUpdateSettingsCard({ active }) {
 
     const openDownload = useCallback(async (release) => {
         if (!inPhotoshop) return;
+        if (release.source === "share" && release.viaAgent) {
+            const started = await shareAgent("/prepare", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ version: release.version }),
+            }, 20000);
+            if (!started || started.ok !== true) {
+                setMessage(`共享盘复制启动失败：${(started && started.error) || "本机更新服务没响应（3217）"}，到 设置 → 本地服务 点【启动服务】后重试。`);
+                return;
+            }
+            const total = Number(started.total) || 0;
+            const formatMb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+            const deadline = Date.now() + 5 * 60 * 1000;
+            let state = null;
+            while (Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 700));
+                state = await shareAgent("/progress", null, 4000);
+                if (!state) continue;
+                if (state.error) {
+                    setMessage(`共享盘复制失败：${state.error}`);
+                    return;
+                }
+                const percent = state.total ? Math.min(100, Math.round((state.copied / state.total) * 100)) : 0;
+                setMessage(`正在从共享盘复制 v${release.version}：${percent}%（${formatMb(state.copied || 0)} / ${formatMb(total)}）`);
+                if (state.done) break;
+            }
+            if (!state || !state.done) {
+                setMessage(`共享盘复制超时，请稍后重试，或到共享盘 ${release.version} 目录手动运行安装包。`);
+                return;
+            }
+            const run = await shareAgent("/run", { method: "POST" }, 8000);
+            setMessage(`已从共享盘复制并启动 v${release.version} 安装包（${formatMb(total)}），按提示安装完成后重启 Photoshop。`);
+            if (!run || run.ok !== true) setMessage(`安装包已复制完成，但自动启动失败，请手动运行：${state.dest || ""}`);
+            return;
+        }
         if (release.source === "share") {
             const result = await invoke("pluginUpdate.openShareInstaller", {
                 installerPath: release.installerPath,
@@ -132,7 +200,7 @@ export function PluginUpdateSettingsCard({ active }) {
             }
 
             if (!share && !github) {
-                setMessage("共享盘不可达，GitHub 也查不到发布（或网络受限）。");
+                setMessage("共享盘不可达，GitHub 也查不到发布（或网络受限）。若共享盘在这台机器能打开，请到 设置 → 本地服务 点【启动服务】再试。");
                 return;
             }
             const release = newerOf(share, github);
@@ -203,7 +271,7 @@ export function PluginUpdateSettingsCard({ active }) {
                 {download && (inPhotoshop
                     ? (
                         <button type="button" disabled={Boolean(busy)} onClick={() => requestUpdate("download", download)}>
-                            {download.source === "share" ? `从共享盘安装 v${download.version}` : `下载 v${download.version} 安装包`}
+                            {download.source === "share" ? `从共享盘更新 v${download.version}（局域网复制）` : `下载 v${download.version} 安装包`}
                         </button>
                     )
                     : <a href={download.installerUrl} target="_blank" rel="noopener noreferrer">下载 v{download.version} 安装包</a>)}

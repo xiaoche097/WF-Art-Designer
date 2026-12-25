@@ -142,7 +142,7 @@ function writeInnoScript({ stageDir, releaseDir, version, installerBaseName, ser
     const serviceDest = "{commonappdata}\\WF美工助手\\services";
     const serviceStart = serviceDest + "\\start-services.vbs";
     const serviceIconLine = 'Name: "{commonstartup}\\WF美工助手本地服务"; Filename: "{sys}\\wscript.exe"; Parameters: "//B ""'
-        + serviceStart + '"""; WorkingDir: "' + serviceDest + '"; Comment: "开机启动织影中转(8791)、ERP登录态同步(3215)、织影桥(3210)与剪贴板读取(3216)"';
+        + serviceStart + '"""; WorkingDir: "' + serviceDest + '"; Comment: "开机启动织影中转(8791)、ERP登录态同步(3215)、织影桥(3210)、剪贴板读取(3216)与共享盘更新(3217)"';
     const serviceRunLine = 'Filename: "{sys}\\wscript.exe"; Parameters: "//B ""' + serviceStart + '"""; Flags: runhidden nowait; Description: "立即启动本机服务"';
     const serviceFolderLine = 'Name: "' + serviceDest + '\\打开服务目录"; Filename: "{sys}\\explorer.exe"; Parameters: "' + serviceDest + '"';
     const lines = [

@@ -1,4 +1,4 @@
-﻿# 本机服务守护：织影中转 (8791) + ERP 登录态同步 (3215)
+# 本机服务守护：织影中转 (8791) + ERP 登录态同步 (3215)
 # 由安装包放到 %LOCALAPPDATA%\WF美工助手\services，可重复执行，只补齐没在监听的那个。
 $ErrorActionPreference = 'Continue'
 $Root = $PSScriptRoot
@@ -61,6 +61,9 @@ Start-Service-Node -Name 'erp-agent' -Port 3215 -WorkDir (Join-Path $Root 'erp-a
 
 # 本机剪贴板图片读取（3216）：UXP 面板拿不到系统剪贴板图片时由它代读
 Start-Service-Node -Name 'clipboard-agent' -Port 3216 -WorkDir (Join-Path $Root 'clipboard-agent') -Arguments @('clipboard-agent.cjs')
+
+# 共享盘更新（3217）：UXP 读不了 UNC 网络盘，由本机 node 扫描共享盘并带进度复制安装包
+Start-Service-Node -Name 'share-update' -Port 3217 -WorkDir (Join-Path  'share-update') -Arguments @('share-update.cjs')
 
 # 织影桥（尺码表生成用的本机代理 3210）：config.json 缺了就用 example 生成，只绑 127.0.0.1
 $BridgeDir = Join-Path $Root 'zhiying-bridge'
