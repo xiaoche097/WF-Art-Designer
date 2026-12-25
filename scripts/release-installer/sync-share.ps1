@@ -52,6 +52,9 @@ GitHub：https://github.com/xiaoche097/WF-Art-Designer/releases/tag/v$Version
 - ccx\WfArtAssistant-$Version.ccx            用 Creative Cloud 安装
 - 每个包同目录的 .sha256 为校验文件
 
+本机服务（织影中转 8791 / ERP 登录态同步 3215）随 Installer 装到 C:\ProgramData\WF美工助手\services，自带 node.exe，开机自启；
+账号密码在插件 设置 → 本地服务 里填，保存时会当场登录校验。zip / ccx 不含本机服务。
+
 安装包 SHA256：$sha
 "@
 Set-Content -LiteralPath (Join-Path $ShareDir "最新版-$Version.txt") -Value $note -Encoding utf8
