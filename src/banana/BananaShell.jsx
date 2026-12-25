@@ -707,7 +707,14 @@ function BananaResultCard({ result, onUseResult, slotHint }) {
             </>}
         </div>
         {zoomed && picked ? createPortal(
-            <div className="banana-result-zoom" role="dialog" aria-label="结果大图" onClick={() => setZoomed(false)}>
+            <div className="banana-result-zoom" role="dialog" aria-label="结果大图" onClick={() => setZoomed(false)}
+                onWheel={event => {
+                    event.stopPropagation();
+                    /* UXP 里 deltaY 常为 0，此时不猜方向，改由下方 −/+ 按钮缩放 */
+                    if (!Math.abs(Number(event.deltaY) || 0)) return;
+                    const step = event.deltaY > 0 ? -0.25 : 0.25;
+                    setZoomScale(value => Math.min(8, Math.max(0.2, Number((value + step).toFixed(2)))));
+                }}>
                 <img src={picked.src} alt={`结果 ${selected + 1}`}
                     style={{ transform: `scale(${zoomScale})` }}
                     draggable
@@ -717,13 +724,14 @@ function BananaResultCard({ result, onUseResult, slotHint }) {
                         try { event.dataTransfer.setData("text/plain", picked.fileName); } catch (_) {}
                     }}
                     onDragEnd={() => { bananaResultDrag.current = null; }}
-                    onClick={event => event.stopPropagation()}
-                    onWheel={event => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setZoomScale(value => Math.min(6, Math.max(0.4, value + (event.deltaY > 0 ? -0.15 : 0.15))));
-                    }} />
-                <div className="banana-result-zoom-tip">滚轮缩放 · 拖动这张图到图位可当参考图（原图）</div>
+                    onClick={event => event.stopPropagation()} />
+                <div className="banana-result-zoom-controls" onClick={event => event.stopPropagation()}>
+                    <button type="button" onClick={() => setZoomScale(value => Math.min(8, Math.max(0.2, Number((value - 0.25).toFixed(2)))))} title="缩小">−</button>
+                    <span>{Math.round(zoomScale * 100)}%</span>
+                    <button type="button" onClick={() => setZoomScale(value => Math.min(8, Math.max(0.2, Number((value + 0.25).toFixed(2)))))} title="放大">+</button>
+                    <button type="button" onClick={() => setZoomScale(1)} title="恢复 100%">100%</button>
+                </div>
+                <div className="banana-result-zoom-tip">滚轮或下方按钮缩放 · 拖动这张图到图位可当参考图（原图）</div>
                 {onUseResult && (
                     <button type="button" className="banana-result-zoom-use" onClick={event => {
                         event.stopPropagation();
