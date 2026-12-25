@@ -456,11 +456,11 @@ export function RetouchShell({ initialTool = "recolor" }) {
     return <div className="wfa-retouch">
         <WorkspaceHeader title="提效工具" />
         <nav className="wfa-retouch-tools" aria-label="提效工具">
-            <button type="button" aria-pressed={tool === "recolor"} onClick={() => setTool("recolor")}>批量调色</button>
-            <button type="button" aria-pressed={tool === "quality"} onClick={() => setTool("quality")}>成片质检</button>
-            <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>衣物美化</button>
-            <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>自动推边</button>
-            <button type="button" aria-pressed={tool === "sizeChart"} onClick={() => setTool("sizeChart")}>尺码表生成</button>
+            <button type="button" aria-pressed={tool === "recolor"} onClick={() => setTool("recolor")}>调色</button>
+            <button type="button" aria-pressed={tool === "quality"} onClick={() => setTool("quality")}>质检</button>
+            <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>修图</button>
+            <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>推边</button>
+            <button type="button" aria-pressed={tool === "sizeChart"} onClick={() => setTool("sizeChart")}>尺码表</button>
         </nav>
         {!connected && tool !== "cloth" && tool !== "sizeChart" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
