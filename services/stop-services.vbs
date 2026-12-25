@@ -1,4 +1,4 @@
-﻿' Hidden stopper for WF local services.
+' Hidden stopper for WF local services.
 Dim fso, sh, dir, ps1, cmd
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")

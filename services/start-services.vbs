@@ -1,4 +1,4 @@
-﻿' Hidden launcher for WF local services (relay 8791 + ERP agent 3215).
+' Hidden launcher for WF local services (relay 8791 + ERP agent 3215).
 ' wscript //B keeps the console invisible when started from Startup or the plugin.
 Dim fso, sh, dir, ps1, cmd
 Set fso = CreateObject("Scripting.FileSystemObject")

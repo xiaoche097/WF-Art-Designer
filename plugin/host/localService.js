@@ -45,11 +45,27 @@ async function probe(url, timeoutMs = 2500) {
     }
 }
 
+async function openScript(baseName) {
+    const dir = servicesDir();
+    const candidates = [dir + "\\" + baseName + ".vbs", dir + "\\" + baseName + ".cmd"];
+    const errors = [];
+    for (const file of candidates) {
+        if (!(await fileExists(file))) {
+            errors.push(file + " 不存在");
+            continue;
+        }
+        try {
+            await shell.openPath(file);
+            return { ok: true, path: file };
+        } catch (error) {
+            errors.push(file + " 被拒绝：" + String((error && error.message) || error));
+        }
+    }
+    throw Error("启动失败。" + errors.join("；") + "。首次点击会弹一次权限确认，请点允许；仍失败请重装 2.4.77 以上安装包。");
+}
+
 async function openVbs(name) {
-    const file = servicesDir() + "\\" + name;
-    if (!(await fileExists(file))) throw Error("找不到服务脚本：" + file + "（请重装 2.4.75 及以上的安装包）");
-    await shell.openPath(file);
-    return { ok: true, path: file };
+    return openScript(name.replace(/\.vbs$/i, ""));
 }
 
 export async function localServiceStatus() {
@@ -112,7 +128,17 @@ export async function localServiceRelayConfig(payload = {}) {
 
 export async function localServiceOpenFolder() {
     const dir = servicesDir();
-    if (!(await fileExists(dir))) throw Error("服务目录不存在：" + dir);
-    await shell.openPath(dir);
-    return { ok: true, path: dir };
+    for (const file of [dir + "\\打开服务目录.lnk", dir + "\\打开服务目录.cmd"]) {
+        if (!(await fileExists(file))) continue;
+        try {
+            await shell.openPath(file);
+            return { ok: true, path: dir };
+        } catch (_) { /* 试下一个入口 */ }
+    }
+    try {
+        await shell.openPath(dir);
+        return { ok: true, path: dir };
+    } catch (error) {
+        throw Error("无法打开目录：" + dir + "。可手动在资源管理器里打开。");
+    }
 }
