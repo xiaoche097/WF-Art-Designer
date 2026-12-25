@@ -72,6 +72,85 @@
 
 .wfa-plugin-update-body a { color: #a4c3ff; }
 
+/* 本地服务（织影中转 / ERP 登录态同步） */
+.wfa-local-service-body {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.wfa-local-service-row {
+    min-height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.wfa-local-service-row:last-of-type {
+    border-bottom: 0;
+}
+
+.wfa-local-service-name {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: rgba(246, 248, 252, 0.92);
+    font-weight: 700;
+}
+
+.wfa-local-service-name small {
+    color: rgba(236, 242, 255, 0.42);
+    font-size: 10px;
+    font-weight: 400;
+}
+
+.wfa-local-service-state {
+    flex: 0 0 auto;
+    color: rgba(236, 242, 255, 0.62);
+    font-size: 11px;
+}
+
+.wfa-local-service-dot {
+    flex: 0 0 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgba(255, 118, 118, 0.62);
+    box-shadow: 0 0 0 3px rgba(255, 118, 118, 0.12);
+}
+
+.wfa-local-service-dot.is-on {
+    background: #52c98f;
+    box-shadow: 0 0 0 3px rgba(82, 201, 143, 0.16);
+}
+
+.wfa-local-service-hint,
+.wfa-local-service-body p {
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    color: rgba(236, 242, 255, 0.66);
+}
+
+.wfa-local-service-body small {
+    color: rgba(236, 242, 255, 0.4);
+    overflow-wrap: anywhere;
+}
+
+.wfa-local-service-form {
+    display: grid;
+    gap: 9px;
+    min-width: 0;
+}
+
+.wfa-local-service-body .settings-save-btn {
+    margin-top: 2px;
+}
+
 .input-row {
     display: grid;
     gap: 6px;

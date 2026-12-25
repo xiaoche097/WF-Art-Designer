@@ -39,6 +39,7 @@ import {
 } from "./wfArtAssistantHostFileTools.js";
 import { openNativeFolderInHost } from "./wfArtAssistantHostRuntimeTools.js";
 import { erpStatus, erpCaptcha, erpLogin, erpSaveToken, erpSyncScan, erpSize } from "./erp/erpClient.js";
+import { localServiceOpenFolder, localServiceRelayConfig, localServiceStart, localServiceStatus, localServiceStop } from "./localService.js";
 import { WFA_STORAGE_METHODS, handleWfaStorageBridgeMethod } from "./wfArtAssistantStorageBridgeHost.js";
 import {
     normalizeWfaBridgeRequest,
@@ -1887,6 +1888,26 @@ export function setupBridge(webviewEl, onReady) {
                 }
                 case "erp.size": {
                     result = await erpSize(args[0] || {});
+                    break;
+                }
+                case "localService.status": {
+                    result = await localServiceStatus();
+                    break;
+                }
+                case "localService.start": {
+                    result = await localServiceStart();
+                    break;
+                }
+                case "localService.stop": {
+                    result = await localServiceStop();
+                    break;
+                }
+                case "localService.relayConfig": {
+                    result = await localServiceRelayConfig(args[0] || {});
+                    break;
+                }
+                case "localService.openFolder": {
+                    result = await localServiceOpenFolder();
                     break;
                 }
                 case "ps.batchPlay": {

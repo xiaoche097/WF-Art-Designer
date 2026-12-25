@@ -21,6 +21,7 @@ import "../../components/WorkPanel/WorkPanel.css";
 import "../../components/Settings.css";
 import "./RunninghubShell.css";
 import { PluginUpdateSettingsCard } from "../../components/settings/PluginUpdateSettingsCard.jsx";
+import { LocalServiceSettingsCard } from "../../components/settings/LocalServiceSettingsCard.jsx";
 import { ProductModeButton, PRODUCT_MODE_ORDER } from "../../components/ProductModeButton.jsx";
 import { WorkspaceHeader } from "../../components/WorkspaceHeader.jsx";
 import { WF_BRAND_THEME } from "../../utils/themeConfig.js";
@@ -253,6 +254,7 @@ export function WorkspaceShell({ browserPreview = false }) {
                 <WorkspaceHeader title="设置" />
                 <div className="rh-settings-wrap settings-container">
                     <PluginUpdateSettingsCard active={activeProductMode === "settings"} />
+                    <LocalServiceSettingsCard active={activeProductMode === "settings"} />
                 </div>
             </div>
             <div className="wfa-workspace" style={{ display: activeProductMode === "comfy" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>

@@ -4,3 +4,9 @@ tmp-*.png
 *.log
 .DS_Store
 Thumbs.db
+
+services/node/node.exe
+services/logs/
+services/pids/
+services/zhiying-relay/config.json
+.tmp-*
