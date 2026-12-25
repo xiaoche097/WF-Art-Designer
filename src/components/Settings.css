@@ -49,24 +49,31 @@
     gap: 6px;
 }
 
-.wfa-plugin-update-body button {
+.wfa-plugin-update-body button,
+.wfa-local-service-body button {
     min-height: 30px;
-    padding: 4px 8px;
-    border: 1px solid rgba(154, 182, 222, .42);
+    padding: 4px 11px;
+    border: 1px solid var(--wf-border, rgba(154, 182, 222, .42));
     border-radius: 6px;
-    background: rgba(154, 182, 222, .13);
-    color: inherit;
+    background: var(--wf-field, rgba(154, 182, 222, .13));
+    color: var(--wf-text, inherit);
+    box-sizing: border-box;
     font: inherit;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.1;
     cursor: pointer;
 }
 
-.wfa-plugin-update-body button:disabled {
+.wfa-plugin-update-body button:disabled,
+.wfa-local-service-body button:disabled {
     opacity: .5;
     cursor: default;
 }
 
-.wfa-plugin-update-body button:focus-visible, .wfa-plugin-update-body a:focus-visible {
-    outline: 2px solid #a4c3ff;
+.wfa-plugin-update-body button:focus-visible, .wfa-plugin-update-body a:focus-visible,
+.wfa-local-service-body button:focus-visible, .wfa-local-service-body input:focus-visible {
+    outline: 2px solid var(--wf-accent, #a8bcff);
     outline-offset: 2px;
 }
 
@@ -147,8 +154,34 @@
     min-width: 0;
 }
 
-.wfa-local-service-body .settings-save-btn {
+.wfa-local-service-body .wfa-local-service-save {
+    width: 100%;
+    min-height: 34px;
     margin-top: 2px;
+    padding: 0 14px;
+    border: 1px solid color-mix(in srgb, var(--wf-accent, #a8bcff) 55%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--wf-accent, #a8bcff) 22%, transparent);
+    color: #f3f6ff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 160ms ease, border-color 160ms ease;
+}
+
+.wfa-local-service-body .wfa-local-service-save:hover {
+    background: color-mix(in srgb, var(--wf-accent, #a8bcff) 30%, transparent);
+    border-color: color-mix(in srgb, var(--wf-accent, #a8bcff) 70%, transparent);
+}
+
+.wfa-local-service-body .wfa-local-service-save:active {
+    transform: translateY(1px);
+}
+
+.wfa-local-service-body .wfa-local-service-save:disabled {
+    opacity: .5;
+    cursor: default;
 }
 
 .input-row {

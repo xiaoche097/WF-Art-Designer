@@ -167,7 +167,7 @@ export function LocalServiceSettingsCard({ active }) {
                     </div>
                     <button
                         type="button"
-                        className="settings-save-btn provider-save-btn"
+                        className="wfa-local-service-save"
                         disabled={Boolean(busy) || !inPhotoshop || !relayOn || !form.username}
                         onClick={() => run("localService.relayConfig", form)}
                     >
