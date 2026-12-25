@@ -51,6 +51,13 @@ export function LocalServiceSettingsCard({ active }) {
         setTimeout(() => refresh(), 4000);
     }, [active, inPhotoshop, status, refresh]);
 
+    /* React 16 会把事件对象池化回收，放在 setState 更新器里再读 e.target.value 会拿到 null，
+       所以先把值取出来再进更新器 */
+    const changeField = (name) => (event) => {
+        const value = event.target.value;
+        setForm((prev) => ({ ...prev, [name]: value }));
+    };
+
     const run = useCallback(async (method, payload) => {
         if (busy) return;
         setBusy(method);
@@ -125,7 +132,7 @@ export function LocalServiceSettingsCard({ active }) {
                             className="settings-textfield"
                             value={form.baseUrl}
                             spellCheck={false}
-                            onChange={(e) => setForm((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                            onChange={changeField("baseUrl")}
                             placeholder="http://172.21.13.26:3000/api"
                         />
                     </div>
@@ -136,7 +143,7 @@ export function LocalServiceSettingsCard({ active }) {
                             className="settings-textfield"
                             value={form.fileBase}
                             spellCheck={false}
-                            onChange={(e) => setForm((prev) => ({ ...prev, fileBase: e.target.value }))}
+                            onChange={changeField("fileBase")}
                             placeholder="http://172.21.13.26:10000"
                         />
                     </div>
@@ -148,7 +155,7 @@ export function LocalServiceSettingsCard({ active }) {
                             value={form.username}
                             autoComplete="off"
                             spellCheck={false}
-                            onChange={(e) => setForm((prev) => ({ ...prev, username: e.target.value }))}
+                            onChange={changeField("username")}
                             placeholder="填你自己的织影账号"
                         />
                     </div>
@@ -160,7 +167,7 @@ export function LocalServiceSettingsCard({ active }) {
                             type="password"
                             value={form.password}
                             autoComplete="new-password"
-                            onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
+                            onChange={changeField("password")}
                             placeholder={relayOn && tokenOn ? "已登录，留空表示不改密码" : "账号密码只保存在本机 config.json"}
                         />
                         <span className="helper-text">保存后立即用该账号登录织影校验，失败会保留配置并提示原因。</span>
