@@ -1,7 +1,7 @@
 const RH_QUEUE_RECOVERY_KEY = "rh_task_queue_recovery_v1";
 const RH_QUEUE_RECOVERY_LIMIT = 12;
 
-export const WFA_RUN_DONE_RETAIN_MS = 60 * 1000;
+export const WFA_RUN_DONE_RETAIN_MS = 60 * 60 * 1000;
 export const WFA_RECOVERED_RUN_MESSAGE = "上次关闭时任务可能仍在 RunningHub 运行，请到 RunningHub 或返图目录确认结果";
 
 function objectOrNull(value) {

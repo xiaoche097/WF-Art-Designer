@@ -21,14 +21,18 @@ import { RESULT_WORKBENCH_BANANA, getEffectiveResultFolderToken } from "../utils
 import { getTempResultFolder, saveImageWithBounds } from "../utils/imageSaver.js";
 import { readLayerBundle } from "./layerBundle.js";
 import { performAutoPlace } from "../utils/autoPlace.js";
+import { getPlaceEdgeFeatherOptsFromStorage } from "../utils/placeEdgeFeatherOpts.js";
 import { notifyResultFilesChanged } from "../utils/resultFilesSync.js";
 import { playSound, playSoundFail } from "../utils/playSound.js";
 import {
+    GEN_RESULT_SETTINGS_CHANGED,
     readAutoReturnEnabled,
     readConcurrentReturnGroupEnabled,
     readFailSoundFile,
+    readGenResultSettings,
     readSuccessSoundFile,
 } from "../utils/sharedInteractionSettings.js";
+import { folderFromToken, readResultFileAsDataUrl, readResultPlaceSidecar } from "../components/results/wfaResultFiles.js";
 import { readCompatLocalStorage } from "../utils/storageKeyCompat.js";
 import { pruneCompletedRhRuns } from "../runninghub/hooks/wfaRunQueueRecords.js";
 import { ComfySettings } from "../comfy/ComfyShell.jsx";
@@ -552,6 +556,107 @@ function BananaTopBar({ supplier, loading, onRefresh, isSettingsOpen, onToggleVi
     );
 }
 
+function BananaResultCard({ result }) {
+    const [open, setOpen] = useState(true);
+    const [previews, setPreviews] = useState([]);
+    const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState("");
+    const [selected, setSelected] = useState(0);
+    const [zoomed, setZoomed] = useState(false);
+    const [placeStatus, setPlaceStatus] = useState("");
+    const [placing, setPlacing] = useState(false);
+    const [settings, setSettings] = useState(() => readGenResultSettings());
+    const files = Array.isArray(result?.files) ? result.files : [];
+    const signature = result?.id || "";
+    useEffect(() => {
+        setSettings(readGenResultSettings());
+        const onChange = () => setSettings(readGenResultSettings());
+        window.addEventListener(GEN_RESULT_SETTINGS_CHANGED, onChange);
+        return () => window.removeEventListener(GEN_RESULT_SETTINGS_CHANGED, onChange);
+    }, []);
+    useEffect(() => {
+        let cancelled = false;
+        setPreviews([]);
+        setSelected(0);
+        setPlaceStatus("");
+        setLoadError("");
+        if (!files.length || !result?.token) return;
+        setLoading(true);
+        (async () => {
+            const folder = await folderFromToken(result.token);
+            if (!folder) throw Error("无法访问回图目录：" + result.token);
+            const entries = await folder.getEntries();
+            const byName = new Map((entries || []).filter(entry => entry?.isFile).map(entry => [entry.name, entry]));
+            const out = [];
+            const missing = [];
+            for (const fileName of files) {
+                const entry = byName.get(fileName);
+                if (!entry) { missing.push(fileName); continue; }
+                try { out.push({ fileName, src: await readResultFileAsDataUrl(entry) }); } catch {}
+            }
+            if (!cancelled) {
+                setPreviews(out);
+                if (!out.length) setLoadError("结果文件未找到：" + (missing[0] || files[0] || ""));
+            }
+        })().catch(error => { if (!cancelled) setLoadError(String(error?.message || error)); })
+            .finally(() => { if (!cancelled) setLoading(false); });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [signature]);
+    if (!settings.showResult || !files.length) return null;
+    const picked = previews[selected] || null;
+    const placeOne = async () => {
+        if (placing || !picked) return;
+        if (!settings.placePs) return setPlaceStatus("已在「交互 → 生成结果」里关闭置入 PS");
+        setPlacing(true);
+        try {
+            const folder = await folderFromToken(result.token);
+            const entries = folder ? await folder.getEntries() : [];
+            const file = (entries || []).find(entry => entry?.isFile && entry.name === picked.fileName);
+            if (!file) throw Error("结果文件已不存在：" + picked.fileName);
+            const placeInfo = await readResultPlaceSidecar(folder, picked.fileName);
+            const token = await uxpFs.createSessionToken(file);
+            const opts = { ...getPlaceEdgeFeatherOptsFromStorage(), useSavedPlaceContext: true };
+            if (placeInfo?.docId != null) await photoshop.commands.placeToDocument(placeInfo.docId, token, placeInfo.bounds, opts);
+            else await photoshop.commands.placeFileToCanvas(token, placeInfo?.bounds ?? null, true, opts);
+            setPlaceStatus("已置入 Photoshop");
+        } catch (error) {
+            setPlaceStatus("置入失败：" + (error?.message || error));
+        } finally { setPlacing(false); }
+    };
+    return <div className="wfa-card banana-result-card">
+        <WorkspaceSectionHeader title={`生成结果${files.length ? ` · ${files.length}` : ""}`} open={open} onToggle={() => setOpen(value => !value)} />
+        <div className={`card-content ${open ? "" : "collapsed"}`}>
+            {previews.length === 0 ? <div className="rh-task-empty">{loading ? "正在读取结果…" : (loadError || "暂时读不到结果")}</div> : <>
+                <div className="banana-result-grid">
+                    {previews.map((item, index) => (
+                        <button key={item.fileName} type="button"
+                            className={`banana-result-thumb ${index === selected ? "is-selected" : ""}`}
+                            title="单击选中，双击放大"
+                            onClick={() => { setSelected(index); setPlaceStatus(""); }}
+                            onDoubleClick={() => { setSelected(index); setZoomed(true); }}>
+                            <img src={item.src} alt={`结果 ${index + 1}`} />
+                            <span>{index + 1}</span>
+                        </button>
+                    ))}
+                </div>
+                <div className="banana-result-actions">
+                    <button type="button" className="ghost" onClick={() => setZoomed(true)} disabled={!picked}>🔍 放大查看</button>
+                    {settings.placePs && <button type="button" className="primary" onClick={placeOne} disabled={!picked || placing}>{placing ? "置入中…" : "⤵ 置入 PS"}</button>}
+                    {placeStatus && <span className={`status ${/已置入/.test(placeStatus) ? "ok" : /失败|关闭/.test(placeStatus) ? "err" : ""}`}>{placeStatus}</span>}
+                </div>
+            </>}
+        </div>
+        {zoomed && picked ? createPortal(
+            <div className="banana-result-zoom" role="dialog" aria-label="结果大图" onClick={() => setZoomed(false)}>
+                <img src={picked.src} alt={`结果 ${selected + 1}`} onClick={event => event.stopPropagation()} />
+                <button type="button" className="banana-result-zoom-close" onClick={() => setZoomed(false)}>×</button>
+            </div>,
+            document.body
+        ) : null}
+    </div>;
+}
+
 function BananaQueueCard({ runs, onDismiss, onRetryPlace, onOpenResultFolder }) {
     const [open, setOpen] = useState(true);
     return <div className={`wfa-card rh-queue-card ${open ? "" : "is-collapsed"}`}>
@@ -1040,6 +1145,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 : null}
             <div className={`card-content ${promptOpen ? "" : "collapsed"}`}><textarea ref={promptInput} aria-label="织影提示词" className="banana-prompt-textarea" value={state.prompt} onChange={(event) => actions.setPrompt(event.target.value)} disabled={imageTool === "upscale"} placeholder={imageTool === "upscale" ? "直接超分使用捕获的主图" : "描述想要生成或修改的图像效果..."} /></div>
         </div>
+        <BananaResultCard result={state.lastResult} />
         {rewrite && imageTool !== "upscale" && <PromptRewrite key={rewrite.id} source={rewrite} connection={connection}
             prompt={state.prompt} labels={rewriteLabels} settings={textSettings} close={() => setRewrite(null)}
             retry={startRewrite} apply={text => {
@@ -1197,6 +1303,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         pages.remove();
     };
     const [runs, setRuns] = useState([]);
+    const [lastResult, setLastResult] = useState(null);
     const [capturing, setCapturing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [statusText, setStatusText] = pages.field("status", useState(""));
@@ -1564,6 +1671,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
                 : "";
             const stageText = placePatch.placeError || layerStatus || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
             updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText, completedAt: Date.now(), ...placePatch });
+            setLastResult({ id: runId, token: placeToken, files: saved, groupName, savedAt: Date.now() });
             setStatusText(stageText);
             playSound({ fileName: readSuccessSoundFile(sharedSettings.successSoundFile) });
 
@@ -1607,7 +1715,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     };
     const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, layeredPrompt, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, endpointLabel, probeResult };
+        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
     const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}

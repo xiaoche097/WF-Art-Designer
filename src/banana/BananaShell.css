@@ -1102,3 +1102,18 @@ body.wfa-dropdown-focus-active :is(
 .banana-task-strip .banana-task-new { color: var(--wf-accent); }
 .banana-task-source span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wf-muted); }
 .banana-task-source button { color: var(--wf-muted); background: transparent; border: 0; }
+
+/* 生成结果卡：提示词下方缩略图 + 放大 + 置入 PS */
+.banana-result-card .card-content { padding: 8px var(--wf-gutter, 12px) 10px; }
+.banana-result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.banana-result-thumb { position: relative; padding: 0; border: 1px solid var(--wf-border, rgba(255, 255, 255, .12)); border-radius: 8px; overflow: hidden; background: var(--wf-field, rgba(8, 12, 20, .5)); cursor: pointer; aspect-ratio: 1 / 1; }
+.banana-result-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.banana-result-thumb span { position: absolute; left: 4px; top: 4px; min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--wf-on-accent, #111827); background: var(--wf-accent, #abc4ff); }
+.banana-result-thumb.is-selected { border-color: var(--wf-accent, #abc4ff); box-shadow: 0 0 0 1px var(--wf-accent, #abc4ff) inset; }
+.banana-result-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; font-size: 12px; }
+.banana-result-actions .status { color: var(--wf-muted, rgba(255, 255, 255, .66)); }
+.banana-result-actions .status.ok { color: #7be0a1; }
+.banana-result-actions .status.err { color: #ff8f8f; }
+.banana-result-zoom { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; background: rgba(4, 6, 12, .86); padding: 24px; }
+.banana-result-zoom img { max-width: 92vw; max-height: 92vh; object-fit: contain; box-shadow: 0 12px 40px rgba(0, 0, 0, .6); }
+.banana-result-zoom-close { position: absolute; top: 16px; right: 18px; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--wf-border, rgba(255, 255, 255, .2)); background: rgba(12, 16, 24, .8); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
