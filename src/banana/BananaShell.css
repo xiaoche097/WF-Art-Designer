@@ -1239,3 +1239,37 @@ body.wfa-dropdown-focus-active :is(
 }
 
 @keyframes banana-result-fade { from { opacity: 0; } to { opacity: 1; } }
+/* 本机上传：图位里的「本机图」小按钮与单图模式的选图按钮 */
+.banana-image-slot-pick,
+.banana-single-pick {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--wf-border, rgba(255, 255, 255, 0.18));
+    border-radius: 5px;
+    background: var(--wf-field, rgba(255, 255, 255, 0.06));
+    color: var(--wf-text-dim, #b8c0d4);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.banana-image-slot-pick:hover,
+.banana-single-pick:hover:not(:disabled) {
+    border-color: var(--wf-accent, #abc4ff);
+    color: var(--wf-accent, #abc4ff);
+}
+
+.banana-single-pick {
+    margin-top: 6px;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+.banana-single-pick:disabled {
+    opacity: 0.5;
+    cursor: default;
+}

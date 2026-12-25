@@ -5,7 +5,7 @@ $PidDir = Join-Path $Root 'pids'
 $LogDir = Join-Path $Root 'logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-foreach ($name in @('zhiying-relay', 'erp-agent', 'zhiying-bridge')) {
+foreach ($name in @('zhiying-relay', 'erp-agent', 'zhiying-bridge', 'clipboard-agent')) {
     $file = Join-Path $PidDir "$name.pid"
     if (-not (Test-Path -LiteralPath $file)) { continue }
     $pidText = (Get-Content -LiteralPath $file -Raw).Trim()

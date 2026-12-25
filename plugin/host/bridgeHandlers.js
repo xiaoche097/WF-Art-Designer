@@ -2451,6 +2451,51 @@ export function setupBridge(webviewEl, onReady) {
                     }
                     break;
                 }
+                /** 本机上传：按文件路径导入到 uploadSession（UXP 里拖拽进来的文件只有 nativePath，没有可用的 FileReader） */
+                case "wfArtAssistant.importImagePathToUploadSession": {
+                    const [payload = {}] = args;
+                    const rawPath = String(payload.path || "").trim();
+                    if (!rawPath) { result = { ok: false, message: "缺少文件路径" }; break; }
+                    const previewMaxEdge = Math.max(64, Math.min(Number(payload.previewMaxEdge) || 512, 2048));
+                    try {
+                        const url = /^file:\/\//i.test(rawPath)
+                            ? rawPath
+                            : "file:///" + rawPath.replace(/\\/g, "/");
+                        const entry = await fs.getEntryWithUrl(url);
+                        const bytes = new Uint8Array(await entry.read({ format: formats.binary }));
+                        if (!bytes.length) { result = { ok: false, message: "文件为空" }; break; }
+                        const name = String(entry.name || rawPath.split(/[\\/]/).pop() || "");
+                        const ext = name.split(".").pop().toLowerCase();
+                        let mime = "image/png";
+                        if (ext === "jpg" || ext === "jpeg") mime = "image/jpeg";
+                        else if (ext === "webp") mime = "image/webp";
+                        else if (ext === "bmp") mime = "image/bmp";
+                        else if (ext === "gif") mime = "image/gif";
+                        else if (!/^(png|webp|jpeg)$/.test(ext)) mime = "image/png";
+                        const dims = parseImageDimensionsFromBytes(bytes, mime);
+                        const previewBase64 = await wfArtAssistantBuildPreviewDataUrlFromBytes(bytes, mime, previewMaxEdge);
+                        const uploadSessionId = putUploadSession(bytes, mime, {
+                            retainUntilRelease: true,
+                            source: "wf_art_assistant_local_drop",
+                            fileName: name,
+                            width: dims.width,
+                            height: dims.height,
+                        });
+                        result = {
+                            ok: true,
+                            uploadSessionId,
+                            mimeType: mime,
+                            uploadWidth: dims.width,
+                            uploadHeight: dims.height,
+                            uploadByteLength: bytes.length,
+                            fileName: name,
+                            previewBase64,
+                        };
+                    } catch (e) {
+                        result = { ok: false, message: e?.message || String(e) };
+                    }
+                    break;
+                }
                 case "network.downloadAndSave": {
                     const [payload = {}] = args;
                     const {

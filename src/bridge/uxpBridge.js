@@ -484,6 +484,10 @@ export function wfArtAssistantPickImageFileToUploadSession(payload = {}) {
     return call("wfArtAssistant.pickImageFileToUploadSession", payload || {});
 }
 
+export function wfArtAssistantImportImagePathToUploadSession(payload = {}) {
+    return call("wfArtAssistant.importImagePathToUploadSession", payload || {});
+}
+
 function rpcWithSinglePayload(method, payload, onProgress) {
     return rpc(method, [payload || {}], onProgress);
 }

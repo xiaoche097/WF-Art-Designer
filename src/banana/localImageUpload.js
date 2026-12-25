@@ -8,7 +8,29 @@ export function isLocalImageFile(file) {
     if (!file) return false;
     const type = String(file.type || "");
     if (/^image\//i.test(type)) return true;
-    return /\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(String(file.name || ""));
+    if (/\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(String(file.name || ""))) return true;
+    /* UXP 拖进来的是文件系统条目，type/name 可能为空，只能看路径 */
+    return /\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(String(file.nativePath || file.path || ""));
+}
+
+/* 从 dataTransfer.files 里挑第一张图片 */
+export function pickLocalImageFile(list) {
+    const files = Array.from(list || []);
+    return files.find((file) => isLocalImageFile(file)) || null;
+}
+
+/* UXP 里 dataTransfer 可能只给 uri-list（本机文件路径） */
+export function pickImagePathFromTransfer(dataTransfer) {
+    try {
+        const uri = String(dataTransfer?.getData?.("text/uri-list") || "").split(/\r?\n/).find(Boolean) || "";
+        if (uri) {
+            const path = decodeURIComponent(uri.replace(/^file:\/\//i, ""));
+            if (/\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(path)) return { path };
+        }
+        const text = String(dataTransfer?.getData?.("text/plain") || "").trim();
+        if (/^[A-Za-z]:\\/.test(text) && /\.(png|jpg|jpeg|webp|bmp|gif)$/i.test(text)) return { path: text };
+    } catch (_) { /* 读不到就当作没有 */ }
+    return null;
 }
 
 function readAsDataUrl(file) {
@@ -44,6 +66,70 @@ function compressToBudget(image, maxEdge) {
         output = canvas.toDataURL("image/jpeg", quality);
     }
     return { dataUrl: output, width, height };
+}
+
+/* 宿主已经读过文件字节并放进 uploadSession（UXP 里拖拽文件只能这样读） */
+export function uploadRecordFromHostPayload(res) {
+    const sessionId = String(res?.uploadSessionId || "").trim();
+    const previewBase64 = String(res?.previewBase64 || "");
+    if (!sessionId && !previewBase64) throw new Error(res?.message || "宿主没有返回图片");
+    const width = Number(res?.uploadWidth) || 0;
+    const height = Number(res?.uploadHeight) || 0;
+    return {
+        fileName: String(res?.fileName || "").trim() || rhCaptureFileName("banana", res?.mimeType || "image/png"),
+        mimeType: String(res?.mimeType || "image/png"),
+        base64: "",
+        uploadSessionId: sessionId,
+        previewBase64,
+        uploadByteLength: Number(res?.uploadByteLength) || 0,
+        uploadWidth: width,
+        uploadHeight: height,
+        aspectRatio: width > 0 && height > 0 ? width / height : null,
+        docId: null,
+        docName: "本机上传",
+        bounds: null,
+    };
+}
+
+/* 剪贴板服务返回的原始 base64（不带 data: 前缀） */
+export function uploadRecordFromClipboardImage(payload) {
+    const base64 = stripBase64FromDataUrl(String(payload?.base64 || ""));
+    if (!base64) throw new Error(payload?.reason || "剪贴板里没有图片");
+    const mimeType = String(payload?.mimeType || "image/png");
+    const width = Number(payload?.width) || 0;
+    const height = Number(payload?.height) || 0;
+    return {
+        fileName: rhCaptureFileName("banana", mimeType),
+        mimeType,
+        base64,
+        uploadSessionId: "",
+        previewBase64: "data:" + mimeType + ";base64," + base64,
+        uploadByteLength: base64ByteLength(base64),
+        uploadWidth: width,
+        uploadHeight: height,
+        aspectRatio: width > 0 && height > 0 ? width / height : null,
+        docId: null,
+        docName: "本机上传",
+        bounds: null,
+    };
+}
+
+/* UXP 面板读不到系统剪贴板图片，由本机 3216 小服务代读 */
+export async function readClipboardImageFromAgent(timeoutMs = 12000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch("http://127.0.0.1:3216/image", { signal: controller.signal });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body || body.ok !== true) {
+            return { ok: false, reason: (body && body.reason) || "剪贴板里没有图片" };
+        }
+        return Object.assign({ ok: true }, body);
+    } catch (error) {
+        return { ok: false, reason: error?.name === "AbortError" ? "读取剪贴板超时" : "剪贴板服务（3216）没启动" };
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /* 返回可直接放进 pendingUpload / multiUploads 的记录 */

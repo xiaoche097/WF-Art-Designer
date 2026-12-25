@@ -59,6 +59,9 @@ Start-Service-Node -Name 'zhiying-relay' -Port 8791 -WorkDir $RelayDir -Argument
 # ERP 扫码登录态同步：只读本机浏览器缓存里的 ERP token，只监听 127.0.0.1
 Start-Service-Node -Name 'erp-agent' -Port 3215 -WorkDir (Join-Path $Root 'erp-agent') -Arguments @('erp-token-agent.cjs')
 
+# 本机剪贴板图片读取（3216）：UXP 面板拿不到系统剪贴板图片时由它代读
+Start-Service-Node -Name 'clipboard-agent' -Port 3216 -WorkDir (Join-Path $Root 'clipboard-agent') -Arguments @('clipboard-agent.cjs')
+
 # 织影桥（尺码表生成用的本机代理 3210）：config.json 缺了就用 example 生成，只绑 127.0.0.1
 $BridgeDir = Join-Path $Root 'zhiying-bridge'
 $BridgeConfig = Join-Path $BridgeDir 'config.json'
