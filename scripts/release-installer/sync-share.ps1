@@ -1,4 +1,4 @@
-# 把公版发布包同步到美工一组共享盘（与 GitHub Release 并行）
+﻿# 把公版发布包同步到美工一组共享盘（与 GitHub Release 并行）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-installer/sync-share.ps1 [-Version 2.4.68]
 param(
     [string]$Version = "",
