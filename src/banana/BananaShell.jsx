@@ -580,11 +580,11 @@ function BananaResultCard({ result }) {
         setSelected(0);
         setPlaceStatus("");
         setLoadError("");
-        if (!files.length || !result?.token) return;
+        if (!files.length || !(result?.folder || result?.token)) return;
         setLoading(true);
         (async () => {
-            const folder = await folderFromToken(result.token);
-            if (!folder) throw Error("无法访问回图目录：" + result.token);
+            const folder = result.folder || await folderFromToken(result.token);
+            if (!folder) throw Error("无法访问回图目录：" + (result.token || "临时目录"));
             const entries = await folder.getEntries();
             const byName = new Map((entries || []).filter(entry => entry?.isFile).map(entry => [entry.name, entry]));
             const out = [];
@@ -610,7 +610,7 @@ function BananaResultCard({ result }) {
         if (!settings.placePs) return setPlaceStatus("已在「交互 → 生成结果」里关闭置入 PS");
         setPlacing(true);
         try {
-            const folder = await folderFromToken(result.token);
+            const folder = result.folder || await folderFromToken(result.token);
             const entries = folder ? await folder.getEntries() : [];
             const file = (entries || []).find(entry => entry?.isFile && entry.name === picked.fileName);
             if (!file) throw Error("结果文件已不存在：" + picked.fileName);
@@ -1671,7 +1671,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
                 : "";
             const stageText = placePatch.placeError || layerStatus || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
             updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText, completedAt: Date.now(), ...placePatch });
-            setLastResult({ id: runId, token: placeToken, files: saved, groupName, savedAt: Date.now() });
+            setLastResult({ id: runId, folder, token: placeToken, files: saved, groupName, savedAt: Date.now() });
             setStatusText(stageText);
             playSound({ fileName: readSuccessSoundFile(sharedSettings.successSoundFile) });
 
@@ -1741,3 +1741,4 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         </div>
     </>;
 }
+
