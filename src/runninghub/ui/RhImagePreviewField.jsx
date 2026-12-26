@@ -10,6 +10,8 @@ export function RhImagePreviewField({
     onClear,
     onHeightChange,
     dragHandleProps,
+    previewProps,
+    children,
     showPreviewControls = true,
     minPreviewHeight = MAIN_PREVIEW_MIN_HEIGHT,
 }) {
@@ -75,11 +77,13 @@ export function RhImagePreviewField({
             <div className="xlup-main-section" ref={containerRef}>
                 <div
                     className={`xlup-main-preview ${busy ? "loading" : ""}`}
+                    {...previewProps}
                     style={{
                         height: `${renderedHeight}px`,
                         minHeight: `${Math.max(MAIN_PREVIEW_MIN_HEIGHT, Number(minPreviewHeight) || 0)}px`,
                     }}
                 >
+                    {children}
                     <button type="button" className="wfa-capture-hit-area" disabled={busy}
                         {...dragHandleProps}
                         onClick={handlePreviewClick} onContextMenu={canClearUpload ? clearPreview : undefined} title={previewTitle}

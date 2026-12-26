@@ -33,6 +33,10 @@ function Write-Log {
 
 function Start-Service-Node {
     param([string]$Name, [int]$Port, [string]$WorkDir, [string[]]$Arguments)
+    if (-not (Test-Path -LiteralPath (Join-Path $WorkDir $Arguments[0]) -PathType Leaf)) {
+        Write-Log "$Name 未安装，跳过启动 (:$Port)"
+        return
+    }
     if (Test-Port -Port $Port) { Write-Log "$Name :$Port 已在监听，跳过"; return }
     $node = Resolve-Node
     if (-not $node) { Write-Log "$Name 启动失败：找不到 node.exe"; return }
@@ -63,7 +67,7 @@ Start-Service-Node -Name 'erp-agent' -Port 3215 -WorkDir (Join-Path $Root 'erp-a
 Start-Service-Node -Name 'clipboard-agent' -Port 3216 -WorkDir (Join-Path $Root 'clipboard-agent') -Arguments @('clipboard-agent.cjs')
 
 # 共享盘更新（3217）：UXP 读不了 UNC 网络盘，由本机 node 扫描共享盘并带进度复制安装包
-Start-Service-Node -Name 'share-update' -Port 3217 -WorkDir (Join-Path  'share-update') -Arguments @('share-update.cjs')
+Start-Service-Node -Name 'share-update' -Port 3217 -WorkDir (Join-Path $Root 'share-update') -Arguments @('share-update.cjs')
 
 # 织影桥（尺码表生成用的本机代理 3210）：config.json 缺了就用 example 生成，只绑 127.0.0.1
 $BridgeDir = Join-Path $Root 'zhiying-bridge'

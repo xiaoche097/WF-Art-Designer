@@ -1714,6 +1714,11 @@ export function setupBridge(webviewEl, onReady) {
                 return;
             }
             switch (method) {
+                case "panel.imagePasteFocus":
+                    if (args[0] === true) requestView.focus?.();
+                    else requestView.blur?.();
+                    result = { ok: true };
+                    break;
                 case "launcher.panelReady": {
                     notifyMainPanelReady?.();
                     const data = await fs.getDataFolder();
