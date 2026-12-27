@@ -361,7 +361,12 @@ async function place(doc, box, block) {
     character.horizontalScale = 100;
     character.verticalScale = 100;
     if (block.leading) {
-        character.useAutoLeading = false;
+        // 属性名在不同 UXP 版本里有 useAutoLeading / autoLeading 两种，取能用的那个，都不支持就只设行距
+        try {
+            character.useAutoLeading = false;
+        } catch (_) {
+            try { character.autoLeading = false; } catch (__) { /* 只需下面的固定行距 */ }
+        }
         character.leading = block.leading * 72 / doc.resolution;
     }
 
