@@ -16,7 +16,7 @@ Write-Host ''
 
 if (-not (Test-Path -LiteralPath $Source)) {
     Write-Host '找不到识别引擎目录。请确认能打开共享盘，或把 typelift-2.0.1 文件夹拷到本机后用参数指定路径。' -ForegroundColor Red
-    Write-Host ('参数示例：install-engine.cmd -Source "D:\typelift-2.0.1"') -ForegroundColor Yellow
+    Write-Host '参数示例：install-engine.cmd -Source "D:\typelift-2.0.1"' -ForegroundColor Yellow
     exit 1
 }
 
@@ -29,60 +29,40 @@ if ($missing.Count -gt 0) {
     exit 2
 }
 
-# 先停掉正在跑的助手，避免复制到被占用的 python 目录
+# 先停掉正在跑的助手，避免覆盖被占用的 python 目录
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'stop-helper.ps1') | Out-Null
 
 New-Item -ItemType Directory -Force -Path $target | Out-Null
-
-# 统计总量，用于整体进度
-$plan = @()
-$totalFiles = 0
-$totalBytes = 0
-foreach ($part in $parts) {
-    $files = Get-ChildItem -LiteralPath (Join-Path $Source $part) -Recurse -File -Force
-    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
-    if (-not $bytes) { $bytes = 0 }
-    $plan += [pscustomobject]@{ Name = $part; Files = $files; Count = $files.Count; Bytes = $bytes }
-    $totalFiles += $files.Count
-    $totalBytes += $bytes
-}
-Write-Host ('共 {0} 个文件、约 {1:N0} MB。复制期间请不要关闭此窗口。' -f $totalFiles, ($totalBytes / 1MB))
+Write-Host '全部约 600MB，下面按组件逐个复制，滚动的文件列表就是实时进度。'
 Write-Host ''
 
-$done = 0
-$copiedBytes = 0
-foreach ($item in $plan) {
-    Write-Host ('→ 正在复制 {0}（{1} 个文件，{2:N1} MB）' -f $item.Name, $item.Count, ($item.Bytes / 1MB))
-    $root = Join-Path $Source $item.Name
-    foreach ($file in $item.Files) {
-        $relative = $file.FullName.Substring($root.Length).TrimStart('\')
-        $dest = Join-Path (Join-Path $target $item.Name) $relative
-        $destDir = Split-Path -Parent $dest
-        if (-not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
-        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
-        $done++
-        $copiedBytes += $file.Length
-        $percent = if ($totalFiles -gt 0) { [int](100 * $done / $totalFiles) } else { 0 }
-        Write-Progress -Activity '正在安装图层文本识别引擎' -Status ('{0} · {1}/{2} 个文件 · {3:N0}/{4:N0} MB' -f $item.Name, $done, $totalFiles, ($copiedBytes / 1MB), ($totalBytes / 1MB)) -PercentComplete $percent
+foreach ($part in $parts) {
+    Write-Host ('→ {0}' -f $part) -ForegroundColor Cyan
+    $from = Join-Path $Source $part
+    $to = Join-Path $target $part
+    # 多线程复制，局域网比逐个文件快一个数量级；输出保留 robocopy 的文件进度
+    & robocopy $from $to /E /MT:8 /R:1 /W:1 /NJH /NJS | Out-Host
+    if ($LASTEXITCODE -ge 8) {
+        Write-Host ('复制 {0} 失败（robocopy 退出码 {1}）' -f $part, $LASTEXITCODE) -ForegroundColor Red
+        exit 3
     }
 }
-Write-Progress -Activity '正在安装图层文本识别引擎' -Completed
 
 # 校验关键文件
 $need = @(
     (Join-Path $target 'python\pythonw.exe'),
     (Join-Path $target 'LaMa14\engine.py'),
-    (Join-Path $target 'TypeLift-1.9')
+    (Join-Path $target 'TypeLift-1.9\script19.py')
 )
 $bad = $need | Where-Object { -not (Test-Path -LiteralPath $_) }
 if ($bad) {
     Write-Host ('安装不完整，缺少：{0}' -f ($bad -join '、')) -ForegroundColor Red
-    exit 3
+    exit 4
 }
 
 Write-Host ''
 Write-Host '引擎已就位，正在启动后台助手…'
 & (Join-Path $here 'start-helper.cmd') | Out-Null
-Start-Sleep -Seconds 2
-Write-Host '完成。回到 Photoshop 的「提效工具 · 文本识别」面板，点「一键还原」即可。' -ForegroundColor Green
+Start-Sleep -Seconds 3
+Write-Host '完成。回到 Photoshop 的「提效工具 · 文本识别」面板点「刷新状态」，看到「引擎就绪」就能一键还原文字了。' -ForegroundColor Green
 Write-Host '此窗口可以关闭。'
