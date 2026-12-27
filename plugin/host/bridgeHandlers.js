@@ -5,6 +5,7 @@ import { withReturnDocument } from "./returnDocument.js";
 import retouchHost from "./retouch/retouchHost.js";
 import edgePushHost from "./retouch/edgePushHost.js";
 import edgePushNormalHost from "./retouch/edgePushNormalHost.js";
+import textLayerHost from "./retouch/textLayerHost.js";
 import clothHost from "./retouch/clothHost.js";
 import { runPsScript } from "./psScripts.js";
 import batchExportHost from "./batchExportHost.js";
@@ -1808,6 +1809,27 @@ export function setupBridge(webviewEl, onReady) {
                     break;
                 case "edgePush.normalPush":
                     result = await edgePushNormalHost.push(args[0]);
+                    break;
+                case "textLayer.status":
+                    result = await textLayerHost.status();
+                    break;
+                case "textLayer.recognize":
+                    result = await textLayerHost.recognize(args[0]);
+                    break;
+                case "textLayer.swapFont":
+                    result = await textLayerHost.swapFont();
+                    break;
+                case "textLayer.startEngine":
+                    result = await textLayerHost.startEngine();
+                    break;
+                case "textLayer.stopEngine":
+                    result = await textLayerHost.stopEngine();
+                    break;
+                case "textLayer.installEngine":
+                    result = await textLayerHost.installEngine();
+                    break;
+                case "textLayer.openFolder":
+                    result = await textLayerHost.openEngineFolder();
                     break;
                 case "retouch.inspect":
                     result = await retouchHost.inspect();

@@ -4,6 +4,7 @@ import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
 import { EdgePushTool } from "./EdgePushTool.jsx";
 import { SizeChart } from "./sizeChart/SizeChart.jsx";
+import { TextLayerTool } from "./TextLayerTool.jsx";
 import recolor from "./recolorCore.js";
 import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
@@ -461,6 +462,7 @@ export function RetouchShell({ initialTool = "recolor" }) {
             <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>修图</button>
             <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>推边</button>
             <button type="button" aria-pressed={tool === "sizeChart"} onClick={() => setTool("sizeChart")}>尺码表</button>
+            <button type="button" aria-pressed={tool === "textLayer"} onClick={() => setTool("textLayer")}>文本识别</button>
         </nav>
         {!connected && tool !== "cloth" && tool !== "sizeChart" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
@@ -468,5 +470,6 @@ export function RetouchShell({ initialTool = "recolor" }) {
         <div hidden={tool !== "cloth"}><ClothTool connected={connected} /></div>
         <div hidden={tool !== "sizeChart"}><SizeChart active={tool === "sizeChart"} connected={connected} /></div>
         <div hidden={tool !== "edgePush"}><EdgePushTool connected={connected} /></div>
+        <div hidden={tool !== "textLayer"}><TextLayerTool connected={connected} /></div>
     </div>;
 }

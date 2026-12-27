@@ -196,6 +196,8 @@ function writeInnoScript({ stageDir, releaseDir, version, installerBaseName, ser
         "",
         "[Dirs]",
         "Name: \"" + serviceDest + "\"; Permissions: users-modify",
+        // 图层文本识别的运行时（约 600MB）不随安装包分发，由面板从共享盘复制到这个目录，所以也要授予 Users 修改权限
+        "Name: \"{commonappdata}\\WF美工助手\\typelift\"; Permissions: users-modify",
         "",
         "[Icons]",
         serviceIconLine,
