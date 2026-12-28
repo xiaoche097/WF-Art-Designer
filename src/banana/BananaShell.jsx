@@ -1062,8 +1062,9 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 {state.layeredPrompt && <p className="banana-background-help">仅使用图 1。优先贴回分层结果，线路只返回单图时会保留该图。</p>}
                 {state.background === "transparent" && state.transparentInputNeedsAlpha &&
                     <p className="banana-background-help">Seedream 5.0 透明模式需要一张带透明区域的 PNG，请隐藏底图后捕获。</p>}
-                {!state.layeredPrompt && <Stepper label={nano3 ? "生成数量" : "并发"} value={state.concurrency} min={1} max={nano3 ? 4 : 8} onChange={actions.setConcurrency} />}
-                {nano3 && state.batchMax > 1 && <small className="banana-background-help">生成数量在同一个任务里批量出图（线路支持一次最多 {state.batchMax} 张）。</small>}
+                {!state.layeredPrompt && <Stepper label={state.batchMax > 1 ? "生成数量" : "并发"} value={state.concurrency} min={1}
+                    max={state.batchMax > 1 ? Math.min(4, state.batchMax) : nano3 ? 4 : 8} onChange={actions.setConcurrency} />}
+                {state.batchMax > 1 && <small className="banana-background-help">生成数量在同一个任务里批量出图（线路支持一次最多 {state.batchMax} 张）。</small>}
                 <Stepper label="超时" value={state.timeoutSec} min={60} max={1800} onChange={actions.setTimeoutSec} suffix="s" />
             </div>
         </div>
@@ -1820,9 +1821,11 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         }
         const requestImages = imageEntries.map((entry) => entry.record).filter((item) => item?.base64);
         const runId = `banana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const batchTool = !imageTool || imageTool === "generate";
-        const batchMode = !local && !layeredPrompt && nano3 && batchTool && batchMax > 1;
-        const total = layeredPrompt ? 1 : Math.max(1, Math.min(batchMode ? batchMax : nano3 ? 4 : 8, Number(concurrency) || 1));
+        const batchTool = !nano3 || !imageTool || imageTool === "generate";
+        /* 线路（织影中转）声明了单任务批量，就一次请求出 N 张，不再拆成多个任务；分层/抠图等多图工具仍走原逻辑 */
+        const batchMode = !local && !layeredPrompt && runConfig.protocol === OPENAI_IMAGES && batchTool && batchMax > 1;
+        const totalMax = batchMax > 1 ? Math.min(4, batchMax) : nano3 ? 4 : 8;
+        const total = layeredPrompt ? 1 : Math.max(1, Math.min(totalMax, Number(concurrency) || 1));
         /* batchRequest：一次提交带 n=total，供应商侧只产生一个任务 */
         const batchRequest = batchMode && total > 1;
         const attempts = batchRequest ? 1 : total;
@@ -1976,7 +1979,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     };
     const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, layeredPrompt, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, batchMax: nano3 ? batchMax : 1, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
+        background, backgroundOptions, batchMax, transparentInputNeedsAlpha,
+        concurrency: Math.min(batchMax > 1 ? batchMax : nano3 ? 4 : 8, Math.max(1, Number(concurrency) || 1)), timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
     const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, localUpload: applyLocalUpload, pasteImage, pickLocal: pickLocalImage, useResult: useResultAsRef, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}
