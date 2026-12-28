@@ -19,6 +19,7 @@ const RESOLUTION_KEYS = ["supportedResolutions", "supported_resolutions", "suppo
 const RATIO_KEYS = ["supportedAspectRatios", "supported_aspect_ratios", "supportedRatios", "supported_ratios",
     "aspectRatios", "aspect_ratios", "ratios", "aspectRatio", "aspect_ratio"];
 const BACKGROUND_KEYS = ["supportedBackgrounds", "supported_backgrounds", "backgrounds", "background"];
+const BATCH_KEYS = ["batchSize", "batch_size", "maxBatchSize", "max_batch_size", "numImages", "num_images"];
 
 function advertisedOptions(sources, keys) {
     for (const source of sources) {
@@ -33,6 +34,16 @@ function advertisedOptions(sources, keys) {
 
 const optionValue = item => String(item?.value ?? item?.id ?? item ?? "").trim();
 const unique = values => [...new Set(values)];
+
+/* 单个任务最多出几张：织影中转把 batchSize 挂在模型参数里，openai 协议据此透传成 n */
+function batchLimit(item) {
+    const sources = [item?.params, item?.params?.properties, item?.imageConfig, item?.image_config,
+        item?.capabilities?.image, item?.capabilities, item?.parameters?.properties, item?.parameters, item?.options, item];
+    const numbers = (advertisedOptions(sources, BATCH_KEYS) || [])
+        .map(value => Number(optionValue(value)))
+        .filter(value => Number.isFinite(value) && value > 0);
+    return numbers.length ? Math.max(...numbers) : 0;
+}
 
 function dimension(value) {
     return /^([1-9]\d{0,4})\s*[x×]\s*([1-9]\d{0,4})$/i.exec(value);
@@ -96,6 +107,7 @@ function tierProfile(model, protocol) {
 export function readModelImageOptions(item, model, protocol) {
     const sources = [item?.imageConfig, item?.image_config, item?.capabilities?.image,
         item?.capabilities, item?.parameters?.properties, item?.parameters, item?.options, item];
+    const batch = batchLimit(item);
     const sizes = advertisedOptions(sources, RESOLUTION_KEYS);
     const ratios = advertisedOptions(sources, RATIO_KEYS);
     const backgrounds = advertisedOptions(sources, BACKGROUND_KEYS);
@@ -109,7 +121,7 @@ export function readModelImageOptions(item, model, protocol) {
         const tiers = sizes === null || sizeIsRatio ? profile.sizes
             : unique(sizes.map(item => normalizeSize(item, "gemini")).filter(value => profile.sizes.includes(value)));
         const aspectRatios = declaredRatios === null ? profile.ratios : normalizeRatios(declaredRatios);
-        return { ...profile, ...declaredBackground, sizes: tiers, ratios: aspectRatios.filter(value => profile.ratios.includes(value)), usesTiers: true };
+        return { ...profile, ...declaredBackground, ...(batch ? { batch } : {}), sizes: tiers, ratios: aspectRatios.filter(value => profile.ratios.includes(value)), usesTiers: true };
     }
     const documented = documentedOptions(model, protocol);
     const declaredRatioOptions = ratios ?? (sizeFieldHasRatios ? sizeField : null);
@@ -118,9 +130,9 @@ export function readModelImageOptions(item, model, protocol) {
     if (protocol === "openai") {
         const allowedRatios = declaredRatioOptions === null ? null : new Set(declaredRatios.map(value => sizeRatio(value.replace(":", "x"))));
         const sizedRatios = supportedSizes.map(sizeRatio);
-        return { ...declaredBackground, sizes: supportedSizes, ratios: unique(sizedRatios.filter(value => value && (!allowedRatios || allowedRatios.has(value)))) };
+        return { ...declaredBackground, ...(batch ? { batch } : {}), sizes: supportedSizes, ratios: unique(sizedRatios.filter(value => value && (!allowedRatios || allowedRatios.has(value)))) };
     }
-    return { ...declaredBackground, sizes: supportedSizes, ratios: declaredRatios };
+    return { ...declaredBackground, ...(batch ? { batch } : {}), sizes: supportedSizes, ratios: declaredRatios };
 }
 
 function normalizeRatios(ratios) {

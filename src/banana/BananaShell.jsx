@@ -1063,6 +1063,7 @@ function BananaHome({ state, actions, libraryUse, connection, textSettings }) {
                 {state.background === "transparent" && state.transparentInputNeedsAlpha &&
                     <p className="banana-background-help">Seedream 5.0 透明模式需要一张带透明区域的 PNG，请隐藏底图后捕获。</p>}
                 {!state.layeredPrompt && <Stepper label={nano3 ? "生成数量" : "并发"} value={state.concurrency} min={1} max={nano3 ? 4 : 8} onChange={actions.setConcurrency} />}
+                {nano3 && state.batchMax > 1 && <small className="banana-background-help">生成数量在同一个任务里批量出图（线路支持一次最多 {state.batchMax} 张）。</small>}
                 <Stepper label="超时" value={state.timeoutSec} min={60} max={1800} onChange={actions.setTimeoutSec} suffix="s" />
             </div>
         </div>
@@ -1357,6 +1358,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         (profile.protocol !== OPENAI_IMAGES && profile.protocol !== LIBTV && previousSize ? { size: previousSize } : null);
     const modelImageOptions = optionsByModel?.[modelId] ?? readModelImageOptions(null, modelId, profile.protocol);
     const { openAiSizeMode } = modelImageOptions;
+    /* 线路声明了单任务批量（织影 batchSize）时，生成数量走一次请求的 n，不再拆成多个任务 */
+    const batchMax = Math.max(1, Math.min(4, Math.round(Number(modelImageOptions.batch) || 0)));
     const nano3 = profile.protocol !== LIBTV && isNanoBanana3(modelId);
     const imageTool = nano3 && Object.hasOwn(IMAGE_TOOL_LABELS, imageChoice?.imageTool) ? imageChoice.imageTool : "generate";
     const tool = nanoBanana3Tool(imageTool);
@@ -1817,7 +1820,12 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         }
         const requestImages = imageEntries.map((entry) => entry.record).filter((item) => item?.base64);
         const runId = `banana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const total = layeredPrompt ? 1 : Math.max(1, Math.min(nano3 ? 4 : 8, Number(concurrency) || 1));
+        const batchTool = !imageTool || imageTool === "generate";
+        const batchMode = !local && !layeredPrompt && nano3 && batchTool && batchMax > 1;
+        const total = layeredPrompt ? 1 : Math.max(1, Math.min(batchMode ? batchMax : nano3 ? 4 : 8, Number(concurrency) || 1));
+        /* batchRequest：一次提交带 n=total，供应商侧只产生一个任务 */
+        const batchRequest = batchMode && total > 1;
+        const attempts = batchRequest ? 1 : total;
         const firstImage = imageEntries[0]?.record;
         const placeContext = firstImage?.docId != null
             ? { docId: firstImage.docId, bounds: normalizePlaceContext(firstImage)?.bounds ?? null }
@@ -1834,8 +1842,8 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
         const { signal } = controller;
         runControllers.current.set(runId, controller);
         setSubmitting(true);
-        setStatusText(local ? "正在读取分层 ZIP" : total > 1 ? `并发执行中 0/${total}` : "正在提交");
-        setRuns((items) => [...items, { id: runId, workspaceId, taskLabel, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: local ? "本地 ZIP" : supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: total, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
+        setStatusText(local ? "正在读取分层 ZIP" : batchRequest ? `正在生成 ${total} 张（单个任务）` : total > 1 ? `并发执行中 0/${total}` : "正在提交");
+        setRuns((items) => [...items, { id: runId, workspaceId, taskLabel, status: "running", progress: 5, stageText: "准备任务", startTime: Date.now(), elapsedSec: 0, provider, providerName: local ? "本地 ZIP" : supplierName, model, total, doneCount: 0, failedCount: 0, batchTotal: attempts, batchImageTotal: total, batchDone: 0, pendingUploads: Object.fromEntries(imageEntries.map((entry) => [entry.key, entry.record])) }]);
         try {
             updateRun(runId, { stageText: `线路 ${runConfig.endpointLabel || runConfig.baseUrl}`, progress: 10 });
             const token = getEffectiveResultFolderToken(RESULT_WORKBENCH_BANANA);
@@ -1852,14 +1860,14 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
                 updateRun(runId, { stageText: text });
                 setStatusText(text);
             };
-            const requests = Array.from({ length: total }, async (_, index) => {
+            const requests = Array.from({ length: attempts }, async (_, index) => {
                 const files = [];
-                const prefix = total > 1 ? `第 ${index + 1} 张 · ` : "";
+                const prefix = attempts > 1 ? `第 ${index + 1} 张 · ` : "";
                 const retryNotice = stage => ({ attempt, delayMs, error }) =>
                     updateStage(`${prefix}${stage}重试 ${attempt} 次，${Math.round(delayMs / 1000)} 秒后继续 · ${String(error?.message || error).slice(0, 110)}`);
                 try {
                     const urls = local ? await readLayerBundle(["data:application/zip;base64," + archive.base64], signal)
-                        : await runBananaImageUntilComplete(runConfig, { ...task, signal,
+                        : await runBananaImageUntilComplete(runConfig, { ...task, ...(batchRequest ? { batchCount: total } : {}), signal,
                         onPoll: () => updateStage(`${prefix}正在接收供应商任务结果`),
                         onPollRetry: retryNotice("查询"),
                     }, requestImages, { onRetry: retryNotice("生成") });
@@ -1895,7 +1903,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
                     return { files: layeredPrompt ? [] : files, error };
                 } finally {
                     if (!signal.aborted) {
-                        updateRun(runId, { progress: Math.min(92, 10 + Math.round((complete + failed) * 82 / total)),
+                        updateRun(runId, { progress: Math.min(92, 10 + Math.round((complete + failed) * 82 / attempts)),
                             doneCount: complete, failedCount: failed, batchDone: savedCount, batchImageTotal: Math.max(total, savedCount) });
                     }
                 }
@@ -1909,17 +1917,20 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             const saved = outputs.filter(file => !file.endsWith(".svg"));
             const autoReturn = local || readAutoReturnEnabled();
             const concurrentGroupOn = readConcurrentReturnGroupEnabled();
-            let placePatch = { layered: layeredPrompt && saved.length > 1, singleLayerResult: layeredPrompt && saved.length === 1, placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: groupName, placeGroupEnabled: total > 1 ? concurrentGroupOn : true };
+            /* 单任务批量出的多张天然属于同一组；多任务并发仍按用户开关决定是否并组 */
+            const groupResults = batchRequest ? saved.length > 1 : total > 1 ? concurrentGroupOn : true;
+            let placePatch = { layered: layeredPrompt && saved.length > 1, singleLayerResult: layeredPrompt && saved.length === 1, placeStatus: saved.length ? (autoReturn ? "placed" : "pending") : null, placeSavedFileNames: saved, svgFiles, placeToken, placeBounds: placeContext?.bounds ?? null, placeDocId: placeContext?.docId ?? null, placeGroupName: groupName, placeGroupEnabled: groupResults };
             if (autoReturn && saved.length) {
                 updateRun(runId, { stageText: "统一回传到 PS", progress: 95 });
-                try { await enqueueAutoPlace(saved, groupName, placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { layered: placePatch.layered, group: total > 1 ? concurrentGroupOn : true }); }
+                try { await enqueueAutoPlace(saved, groupName, placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, { layered: placePatch.layered, group: groupResults }); }
                 catch (error) { placePatch = { ...placePatch, placeStatus: error?.canRetry ? "pending" : "failed", placeError: error?.reason || error?.message || String(error) }; }
             }
             const layerStatus = layeredPrompt && saved.length
                 ? (saved.length === 1 ? "线路仅返回单图，未分层" : "共 " + saved.length + " 个图层") +
                     (autoReturn ? "，已贴回" : "，可点击贴回")
                 : "";
-            const stageText = placePatch.placeError || layerStatus || (failed ? `完成 ${complete}/${total}，部分失败` : "已完成");
+            const stageText = placePatch.placeError || layerStatus
+                || (failed ? `完成 ${complete}/${attempts}，部分失败` : batchRequest ? `已生成 ${saved.length} 张（单个任务）` : "已完成");
             updateRun(runId, { status: "success", progress: 100, doneCount: complete, failedCount: failed, batchDone: outputs.length, batchImageTotal: Math.max(total, outputs.length), stageText, completedAt: Date.now(), ...placePatch });
             setLastResult({ id: runId, folder, token: placeToken, files: saved, groupName, savedAt: Date.now() });
             setStatusText(stageText);
@@ -1934,7 +1945,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
             runControllers.current.delete(runId);
             releaseSubmitLock();
         }
-    }, [pages.id, pages.enabled, layeredPrompt, background, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, googleSearch, imageRequest, imageSelection.size, imageSelection.aspectRatio, imageTool, maskFile, modelId, modelImageOptions, multiImageMode, multiUploads, nano3, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, thinkingLevel, tool, updateRun]);
+    }, [pages.id, pages.enabled, layeredPrompt, background, batchMax, captureFormat, capturing, clearCapture, concurrency, config, confirmCaptureSelection, enqueueAutoPlace, googleSearch, imageRequest, imageSelection.size, imageSelection.aspectRatio, imageTool, maskFile, modelId, modelImageOptions, multiImageMode, multiUploads, nano3, pendingUpload, prompt, provider, pushStatus, setMultiUploads, setPendingUpload, setPromptHistory, sharedSettings.failSoundFile, sharedSettings.successSoundFile, sharedSettings.uploadLongEdgeMax, supplierName, thinkingLevel, tool, updateRun]);
 
     const dismiss = useCallback((id) => {
         runControllers.current.get(id)?.abort();
@@ -1965,7 +1976,7 @@ export function BananaShell({ pages, activeProduct = "banana", onChangeProduct, 
     };
     const state = { pages, taskRuns: runs, maskFile, provider, modelId, supplierName, providerOptions, providerNames, models, modelNames, imageSelection,
         nano3, layeredPrompt, nano3Companion: nano3 && profile.protocol === OPENAI_IMAGES, imageTool, thinkingLevel, googleSearch, searchEnabled,
-        background, backgroundOptions, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
+        background, backgroundOptions, batchMax: nano3 ? batchMax : 1, transparentInputNeedsAlpha, concurrency: nano3 ? Math.min(4, Number(concurrency) || 1) : concurrency, timeoutSec, prompt, promptPresets: normalizedPromptPresets, personalLibrary, pinnedPresets, promptHistory, pendingUpload, multiImageMode, multiUploads, capturing, submitting, refreshing, statusText, localUploadEnabled, progress: [...runs].reverse().find((run) => run.workspaceId === pages.id && run.status === "running")?.progress || 0, queueRuns, lastResult, endpointLabel, probeResult };
     const actions = { addTask, removeTask, setProvider, setModel: (value) => updateProfile("model", value), setBackground, setImageOption, setToolOption, setMaskFile, setConcurrency, setTimeoutSec, setPrompt, setMultiImageMode, savePromptPreset, deletePromptPreset, togglePinnedPreset, refresh, capture, clearCapture, removeCapture, swapCaptures, localUpload: applyLocalUpload, pasteImage, pickLocal: pickLocalImage, useResult: useResultAsRef, run, openResultFolder, dismiss: dismissQueue, retryPlace: retryQueue };
     return <>
         {warningDialog}

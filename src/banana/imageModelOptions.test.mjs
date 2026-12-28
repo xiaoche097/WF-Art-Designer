@@ -261,3 +261,32 @@ test("Zhiying tiers and ratios use the request encoding for each model", async c
     assert.equal(requests[4].background, undefined);
     assert.equal(requests[5].size, "1152x2048");
 });
+
+test("batch size on the route turns 生成数量 into one request with n instead of separate tasks", async context => {
+    const original = globalThis.fetch;
+    context.after(() => { globalThis.fetch = original; });
+    /* 织影中转的模型目录形态：params.batchSize 声明单任务最多出几张 */
+    const relayModel = {
+        id: "gemini-nano-banana-3", type: "image", owned_by: "zhiying",
+        params: { batchSize: { type: "select", options: ["1", "2", "3", "4"], defaultValue: "1" },
+            aspectRatio: { type: "select", options: ["Auto", "1:1"], defaultValue: "Auto" } },
+    };
+    const options = readModelImageOptions(relayModel, "gemini-nano-banana-3", "openai");
+    assert.equal(options.batch, 4);
+    assert.equal(readModelImageOptions(null, "gemini-nano-banana-3", "openai").batch, undefined);
+    assert.equal(readModelImageOptions({ params: { batchSize: { options: ["1"] } } }, "gemini-nano-banana-3", "openai").batch, 1);
+
+    const requests = [];
+    globalThis.fetch = async (url, init) => {
+        requests.push({ url: String(url), payload: JSON.parse(init.body) });
+        return Response.json({ data: [{ b64_json: "AQID" }, { b64_json: "BAUG" }, { b64_json: "BwgJ" }] });
+    };
+    const config = { baseUrl: "http://127.0.0.1:8791/v1", apiKey: "test-key", protocol: "openai" };
+    const urls = await runBananaImage(config,
+        { model: "zhiying/gemini-nano-banana-3", prompt: "test", batchCount: 3, modelImageOptions: options }, []);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].payload.n, 3);
+    assert.deepEqual(urls, ["data:image/png;base64,AQID", "data:image/png;base64,BAUG", "data:image/png;base64,BwgJ"]);
+    await runBananaImage(config, { model: "zhiying/gemini-nano-banana-3", prompt: "test" }, []);
+    assert.equal(requests[1].payload.n, 1);
+});
