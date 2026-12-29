@@ -14,6 +14,8 @@
     gap: 6px;
 }
 .wfa-retouch-heading { justify-content: space-between; align-items: center; }
+.wfa-retouch-heading-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wfa-retouch-heading-tools button { min-height: 26px; padding: 2px 9px; font-size: 11px; }
 .wfa-retouch-heading span, .wfa-retouch-hint, .wfa-retouch figcaption { opacity: .84; }
 .wfa-retouch-tools button { flex: 1; }
 .wfa-retouch-card {

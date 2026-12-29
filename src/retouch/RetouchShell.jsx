@@ -181,6 +181,16 @@ function BatchRecolor({ connected }) {
         setReferences(items => items.map(ref => ref.id === id ? { ...ref, ...changes } : ref));
     }
 
+    /* 参考图多的时候逐个点 × 太慢，这里一次性清空整批 */
+    function clearReferences() {
+        const count = references.length;
+        setChoosingCollision(false);
+        setReferences([]);
+        setSelected(null);
+        setPreview(null);
+        notify(`已清理 ${count} 张 SKU 参考图。`);
+    }
+
     function syncSettings() {
         setReferences(items => items.map(ref => ref.enabled ? {
             ...ref, mode: currentMode, strength: currentStrength,
@@ -321,7 +331,10 @@ function BatchRecolor({ connected }) {
             <section className="wfa-retouch-card">
                 <div className="wfa-retouch-heading">
                     <h2>SKU 参考图</h2>
-                    <span>{references.length} / {LIMIT}</span>
+                    <div className="wfa-retouch-heading-tools">
+                        <span>{references.length} / {LIMIT}</span>
+                        {references.length > 0 && <button type="button" disabled={busy} onClick={clearReferences}>全部清理</button>}
+                    </div>
                 </div>
                 <label className="wfa-retouch-field">批量添加 PNG、JPG 或 WebP
                     <input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={importReferences} disabled={busy || references.length >= LIMIT} />
