@@ -1,0 +1,310 @@
+/**
+ * RunningHub 工作流子页：填 workflowId → 读取节点参数 → 改参数 → 运行 → 看结果。
+ * 与「RH 应用」子页并存，走 /task/openapi/create（workflowId + nodeInfoList）。
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePersistedState } from "../../hooks/usePersistedState.js";
+import { useRhApiKey } from "../hooks/useRhApiKey.js";
+import { SettingsCard } from "../../components/settings/SettingsCard.jsx";
+import { safeOpenExternal } from "../../utils/safeOpenExternal.js";
+import { RH_DEFAULT_BASE_URL } from "../constants.js";
+import { formatRhError } from "../rhErrorCodes.js";
+import {
+    buildWorkflowNodeInfoList,
+    fetchRhWorkflowInputs,
+    initialWorkflowValues,
+    runRhWorkflowAndWait,
+    workflowRowKey,
+} from "../rhWorkflowApi.js";
+
+const WORKFLOW_ID_KEY = "rh_workflow_id";
+const WORKFLOW_OPTIONS_KEY = "rh_workflow_options";
+
+const INSTANCE_TYPES = [
+    { id: "", label: "默认 24G" },
+    { id: "plus", label: "plus 48G" },
+    { id: "ultra", label: "ultra 84G" },
+];
+
+function shortValue(value, max = 40) {
+    const text = String(value == null ? "" : value);
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
+    const { pushStatus } = sharedSettings;
+    const { apiKey } = useRhApiKey();
+    const apiKeyTrim = (apiKey || "").trim();
+
+    const [workflowId, setWorkflowId] = usePersistedState(WORKFLOW_ID_KEY, "");
+    const [options, setOptions] = usePersistedState(WORKFLOW_OPTIONS_KEY, { instanceType: "", retainSeconds: "", accessPassword: "" });
+    const [rows, setRows] = useState([]);
+    const [values, setValues] = useState({});
+    const [schemaFor, setSchemaFor] = useState("");
+    const [loadError, setLoadError] = useState("");
+    const [runError, setRunError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [running, setRunning] = useState(false);
+    const [progress, setProgress] = useState("");
+    const [taskId, setTaskId] = useState("");
+    const [results, setResults] = useState([]);
+    const [filter, setFilter] = useState("");
+    const abortRef = useRef(null);
+
+    useEffect(() => () => {
+        if (abortRef.current) abortRef.current.abort();
+    }, []);
+
+    const workflowIdTrim = workflowId.trim();
+    const schemaLoaded = schemaFor === workflowIdTrim && rows.length > 0;
+
+    const changedRows = useMemo(() => buildWorkflowNodeInfoList(rows, values), [rows, values]);
+
+    const visibleRows = useMemo(() => {
+        const keyword = filter.trim().toLowerCase();
+        if (!keyword) return rows;
+        return rows.filter((row) =>
+            `${row.nodeId} ${row.classType} ${row.fieldName}`.toLowerCase().includes(keyword)
+        );
+    }, [rows, filter]);
+
+    const loadSchema = useCallback(async () => {
+        setLoadError("");
+        setRunError("");
+        setResults([]);
+        setTaskId("");
+        if (!apiKeyTrim) {
+            setLoadError("请先在「RunningHub 账户」卡片里填写 API Key");
+            return;
+        }
+        if (!workflowIdTrim) {
+            setLoadError("请填写工作流 ID（在 RunningHub 工作流页面导出，或复制地址里的数字）");
+            return;
+        }
+        setLoading(true);
+        try {
+            const { rows: nextRows } = await fetchRhWorkflowInputs(RH_DEFAULT_BASE_URL, apiKeyTrim, workflowIdTrim);
+            setRows(nextRows);
+            setValues(initialWorkflowValues(nextRows));
+            setSchemaFor(workflowIdTrim);
+            pushStatus?.(`已读取 ${nextRows.length} 个可编辑参数`, 3000);
+        } catch (error) {
+            setRows([]);
+            setValues({});
+            setSchemaFor("");
+            setLoadError(formatRhError({ message: error?.message, status: error?.status }));
+        } finally {
+            setLoading(false);
+        }
+    }, [apiKeyTrim, workflowIdTrim, pushStatus]);
+
+    const updateValue = useCallback((row, nextValue) => {
+        setValues((prev) => ({ ...prev, [workflowRowKey(row)]: nextValue }));
+    }, []);
+
+    const resetValues = useCallback(() => {
+        setValues(initialWorkflowValues(rows));
+        pushStatus?.("参数已还原为工作流默认值", 2500);
+    }, [rows, pushStatus]);
+
+    const handleRun = useCallback(async () => {
+        setRunError("");
+        if (!apiKeyTrim) {
+            setRunError("请先在「RunningHub 账户」卡片里填写 API Key");
+            return;
+        }
+        if (!schemaLoaded) {
+            setRunError("请先读取工作流参数");
+            return;
+        }
+        setRunning(true);
+        setProgress("提交任务…");
+        setResults([]);
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        abortRef.current = controller;
+        try {
+            const res = await runRhWorkflowAndWait(
+                RH_DEFAULT_BASE_URL,
+                apiKeyTrim,
+                {
+                    workflowId: workflowIdTrim,
+                    nodeInfoList: changedRows,
+                    instanceType: options.instanceType,
+                    retainSeconds: options.retainSeconds,
+                    accessPassword: options.accessPassword,
+                },
+                {
+                    signal: controller?.signal,
+                    onProgress: (message) => setProgress(message || ""),
+                }
+            );
+            if (res.taskId) setTaskId(res.taskId);
+            if (res.success) {
+                setResults(res.fileUrls || []);
+                setProgress(res.message || "完成");
+                pushStatus?.(res.message || "完成", 5000);
+            } else {
+                setProgress("");
+                setRunError(res.message || "任务失败");
+                pushStatus?.(res.message || "任务失败", 6000);
+            }
+        } catch (error) {
+            setProgress("");
+            setRunError(formatRhError({ message: error?.message, status: error?.status, rawBody: error?.rawBody }));
+        } finally {
+            setRunning(false);
+            abortRef.current = null;
+        }
+    }, [apiKeyTrim, schemaLoaded, changedRows, workflowIdTrim, options, pushStatus]);
+
+    const handleCancel = useCallback(() => {
+        if (abortRef.current) abortRef.current.abort();
+    }, []);
+
+    const setOption = useCallback((key, value) => {
+        setOptions((prev) => ({ ...(prev || {}), [key]: value }));
+    }, [setOptions]);
+
+    return (
+        <div className="comfy-rh-workflow">
+            <SettingsCard
+                icon={<span className="comfy-rh-badge">WF</span>}
+                title="RH 工作流"
+                defaultOpen
+            >
+                <div className="comfy-rh-wf-head">
+                    <label className="comfy-rh-wf-label" htmlFor="rh-workflow-id">工作流 ID</label>
+                    <button type="button" className="comfy-rh-key-btn" onClick={loadSchema} disabled={loading}>
+                        {loading ? "读取中…" : schemaLoaded ? "重新读取" : "读取参数"}
+                    </button>
+                </div>
+                <input
+                    id="rh-workflow-id"
+                    className="comfy-rh-key-input comfy-rh-wf-id"
+                    value={workflowId}
+                    placeholder="例如 1904136902449209346"
+                    onChange={(event) => setWorkflowId(event.target.value.trim())}
+                />
+                {loadError && <p className="comfy-rh-hint is-error">{loadError}</p>}
+                {!schemaLoaded && !loadError && (
+                    <p className="comfy-rh-hint">在 RunningHub 工作流页面复制工作流 ID，读取后可改参数并直接运行。</p>
+                )}
+
+                <div className="comfy-rh-wf-options">
+                    <label className="comfy-rh-wf-opt">
+                        <span>实例</span>
+                        <select
+                            className="comfy-rh-key-input"
+                            value={options?.instanceType || ""}
+                            onChange={(event) => setOption("instanceType", event.target.value)}
+                        >
+                            {INSTANCE_TYPES.map((item) => (
+                                <option key={item.id || "default"} value={item.id}>{item.label}</option>
+                            ))}
+                        </select>
+                    </label>
+                    <label className="comfy-rh-wf-opt">
+                        <span>保留秒数</span>
+                        <input
+                            className="comfy-rh-key-input"
+                            value={options?.retainSeconds || ""}
+                            placeholder="留空不保留"
+                            onChange={(event) => setOption("retainSeconds", event.target.value.replace(/[^\d]/g, ""))}
+                        />
+                    </label>
+                    <label className="comfy-rh-wf-opt is-wide">
+                        <span>访问密码</span>
+                        <input
+                            className="comfy-rh-key-input"
+                            type="password"
+                            value={options?.accessPassword || ""}
+                            placeholder="加密工作流才需要"
+                            onChange={(event) => setOption("accessPassword", event.target.value)}
+                        />
+                    </label>
+                </div>
+
+                <div className="comfy-rh-wf-run">
+                    <button
+                        type="button"
+                        className="comfy-rh-key-btn is-primary"
+                        onClick={running ? handleCancel : handleRun}
+                        disabled={!schemaLoaded && !running}
+                    >
+                        {running ? "取消" : "运行工作流"}
+                    </button>
+                    <button type="button" className="comfy-rh-key-btn" onClick={resetValues} disabled={!schemaLoaded || running}>
+                        还原参数
+                    </button>
+                    <span className="comfy-rh-wf-count">
+                        {schemaLoaded ? `已改 ${changedRows.length} / 共 ${rows.length}` : "尚未读取参数"}
+                    </span>
+                </div>
+                {runError && <p className="comfy-rh-hint is-error">{runError}</p>}
+                {progress && <p className="comfy-rh-hint">{progress}{taskId ? ` · ${taskId}` : ""}</p>}
+            </SettingsCard>
+
+            {schemaLoaded && (
+                <SettingsCard icon={<span className="comfy-rh-badge">参</span>} title="节点参数" defaultOpen>
+                    <input
+                        className="comfy-rh-key-input"
+                        value={filter}
+                        placeholder="筛选节点 / 字段（如 KSampler、steps、text）"
+                        onChange={(event) => setFilter(event.target.value)}
+                    />
+                    <div className="comfy-rh-wf-fields">
+                        {visibleRows.map((row) => {
+                            const key = workflowRowKey(row);
+                            const value = values[key] ?? "";
+                            const edited = String(value) !== String(row.defaultValue ?? "");
+                            return (
+                                <label key={key} className={`comfy-rh-wf-field${edited ? " is-edited" : ""}`}>
+                                    <span className="comfy-rh-wf-field-head">
+                                        <span className="comfy-rh-wf-node">#{row.nodeId}</span>
+                                        <span className="comfy-rh-wf-name">{row.classType ? `${row.classType} · ` : ""}{row.fieldName}</span>
+                                        <span className="comfy-rh-wf-type">{row.fieldType.toLowerCase()}</span>
+                                    </span>
+                                    {row.multiline ? (
+                                        <textarea
+                                            className="comfy-rh-key-input comfy-rh-wf-textarea"
+                                            value={value}
+                                            rows={3}
+                                            onChange={(event) => updateValue(row, event.target.value)}
+                                        />
+                                    ) : (
+                                        <input
+                                            className="comfy-rh-key-input"
+                                            value={value}
+                                            onChange={(event) => updateValue(row, event.target.value)}
+                                        />
+                                    )}
+                                    {edited && <span className="comfy-rh-wf-default">默认 {shortValue(row.defaultValue)}</span>}
+                                </label>
+                            );
+                        })}
+                        {visibleRows.length === 0 && <p className="comfy-rh-hint">没有匹配的字段</p>}
+                    </div>
+                </SettingsCard>
+            )}
+
+            {results.length > 0 && (
+                <SettingsCard icon={<span className="comfy-rh-badge">图</span>} title="输出结果" defaultOpen>
+                    <ul className="comfy-rh-wf-results">
+                        {results.map((url, index) => (
+                            <li key={url}>
+                                <button
+                                    type="button"
+                                    className="comfy-rh-link"
+                                    onClick={() => safeOpenExternal(url, { pushStatus })}
+                                >
+                                    结果 {index + 1} · 打开链接
+                                </button>
+                                <span className="comfy-rh-wf-url">{shortValue(url, 64)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </SettingsCard>
+            )}
+        </div>
+    );
+}

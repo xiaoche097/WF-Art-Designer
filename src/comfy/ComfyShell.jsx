@@ -75,6 +75,7 @@ import "../components/WorkPanel/WorkPanel.css";
 import "../components/ImageUpload/ImageUpload.css";
 import "../runninghub/ui/RhWorkPanel.css";
 import { RhCloudTab } from "../runninghub/ui/RhCloudTab.jsx";
+import { RhWorkflowTab } from "../runninghub/ui/RhWorkflowTab.jsx";
 import "./ComfyShell.css";
 
 const uxpStorage = require("uxp").storage;
@@ -1637,6 +1638,9 @@ export function ComfyShell({
                     <button type="button" role="tab" aria-selected={comfyTab === "rh"}
                         className={`comfy-subtab${comfyTab === "rh" ? " is-active" : ""}`}
                         onClick={() => setComfyTab("rh")}>RunningHub 云端</button>
+                    <button type="button" role="tab" aria-selected={comfyTab === "rhw"}
+                        className={`comfy-subtab${comfyTab === "rhw" ? " is-active" : ""}`}
+                        onClick={() => setComfyTab("rhw")}>RH 工作流</button>
                 </div>
                 <div style={{ display: comfyTab === "local" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column", background: "transparent" }}>
                     <ComfyHome state={state} actions={actions} />
@@ -1650,6 +1654,12 @@ export function ComfyShell({
                         onDismissSharedRun={onDismissSharedRun}
                         onRetrySharedPlace={onRetrySharedPlace}
                         onRegisterTaskActions={onRegisterTaskActions}
+                    />
+                </div>
+                <div style={{ display: comfyTab === "rhw" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column", background: "transparent" }}>
+                    <RhWorkflowTab
+                        active={isHome && comfyTab === "rhw" && activeProduct === "comfy"}
+                        sharedSettings={sharedSettings}
                     />
                 </div>
             </div>

@@ -15,6 +15,7 @@ const APP_PATHS = definePaths("/api", [
 
 const TASK_PATHS = definePaths("/task/openapi", [
     ["AI_APP_RUN", "/ai-app/run"],
+    ["WORKFLOW_RUN", "/create"],
     ["TASK_STATUS", "/status"],
     ["TASK_OUTPUTS_LEGACY", "/outputs"],
     ["CANCEL_TASK", "/cancel"],

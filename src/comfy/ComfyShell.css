@@ -469,6 +469,167 @@
     cursor: pointer;
 }
 
+.comfy-rh-workflow {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 8px;
+    overflow: auto;
+    padding-bottom: 8px;
+}
+
+.comfy-rh-wf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.comfy-rh-wf-label {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.comfy-rh-wf-id {
+    width: 100%;
+    margin-bottom: 2px;
+}
+
+.comfy-rh-wf-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.comfy-rh-wf-opt {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.comfy-rh-wf-opt.is-wide {
+    grid-column: 1 / -1;
+}
+
+.comfy-rh-wf-opt > span {
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 10px;
+    font-weight: 650;
+}
+
+.comfy-rh-wf-opt select {
+    height: 30px;
+}
+
+.comfy-rh-wf-run {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.comfy-rh-wf-count {
+    margin-left: auto;
+    color: rgba(255, 255, 255, 0.5);
+    font-size: 10px;
+}
+
+.comfy-rh-wf-fields {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+    max-height: 340px;
+    overflow: auto;
+    padding-right: 2px;
+}
+
+.comfy-rh-wf-field {
+    display: grid;
+    gap: 4px;
+    padding: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.045);
+}
+
+.comfy-rh-wf-field.is-edited {
+    border-color: rgba(163, 190, 244, 0.5);
+    background: rgba(163, 190, 244, 0.1);
+}
+
+.comfy-rh-wf-field-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 10px;
+}
+
+.comfy-rh-wf-node {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.78);
+    font-weight: 650;
+}
+
+.comfy-rh-wf-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.72);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.comfy-rh-wf-type {
+    flex: 0 0 auto;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 9px;
+}
+
+.comfy-rh-wf-textarea {
+    height: auto;
+    padding: 6px 9px;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+.comfy-rh-wf-default {
+    color: rgba(255, 255, 255, 0.42);
+    font-size: 9px;
+}
+
+.comfy-rh-wf-results {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.comfy-rh-wf-results li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.comfy-rh-wf-url {
+    min-width: 0;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .comfy-rh-work {
     display: flex;
     flex: 1 1 auto;
