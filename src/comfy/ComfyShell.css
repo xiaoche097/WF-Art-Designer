@@ -676,6 +676,37 @@
     min-width: 0;
 }
 
+.comfy-rh-wf-results-main {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.82);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.comfy-rh-wf-place {
+    margin: 0 0 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.comfy-rh-wf-place.is-ok {
+    background: rgba(56, 189, 148, 0.12);
+    color: #7fe3bf;
+}
+
+.comfy-rh-wf-place-btn {
+    margin: 0 0 8px;
+    padding: 0 10px;
+}
+
 .comfy-rh-wf-url {
     min-width: 0;
     overflow: hidden;

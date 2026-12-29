@@ -20,6 +20,10 @@ import {
     stripBase64FromDataUrl,
 } from "./wfaRhWorkPanelLogic.js";
 import { RhImagePreviewField } from "./RhImagePreviewField.jsx";
+import { getTempResultFolder, saveImageWithBounds } from "../../utils/imageSaver.js";
+import { performAutoPlace } from "../../utils/autoPlace.js";
+import { notifyResultFilesChanged } from "../../utils/resultFilesSync.js";
+import { readAutoReturnEnabled } from "../../utils/sharedInteractionSettings.js";
 import {
     buildWorkflowNodeInfoList,
     fetchRhWorkflowInputs,
@@ -94,6 +98,9 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
     const [progress, setProgress] = useState("");
     const [taskId, setTaskId] = useState("");
     const [results, setResults] = useState([]);
+    const [placeNote, setPlaceNote] = useState("");
+    const [placeContext, setPlaceContext] = useState(null);
+    const [placeToken, setPlaceToken] = useState("");
     const [filter, setFilter] = useState("");
     const abortRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -213,6 +220,7 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                     aspectRatio: capture.uploadWidth && capture.uploadHeight ? capture.uploadWidth / capture.uploadHeight : null,
                 },
             });
+            setPlaceContext({ bounds: capture.bounds || null, docId: capture.docId ?? null });
             pushStatus?.(`已抓取画布并上传：${shortValue(asset.fileName, 36)}`, 3000);
             if (sessionId) wfArtAssistantReleaseUploadSession(sessionId).catch(() => {});
         } catch (error) {
@@ -294,6 +302,82 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
         }
     }, [apiKeyTrim, putImage]);
 
+    /** 结果回传：存进回图缓存 → 自动贴回画布（和本地 ComfyUI 一致），失败才退回给链接 */
+    const bringResultsBack = useCallback(async (urls) => {
+        setPlaceNote("");
+        let folder = null;
+        try {
+            folder = await getTempResultFolder();
+        } catch (error) {
+            setPlaceNote(`回图缓存不可用：${error?.message || String(error)}`);
+            setProgress("完成");
+            return;
+        }
+        const token = folder?.token || "";
+        if (!token) {
+            setPlaceNote("回图缓存不可用，先用链接打开结果");
+            setProgress("完成");
+            return;
+        }
+        const next = [];
+        for (let i = 0; i < urls.length; i += 1) {
+            try {
+                const saved = await saveImageWithBounds(folder, urls[i], i + 1, {
+                    bounds: placeContext?.bounds ?? null,
+                    docId: placeContext?.docId ?? null,
+                    runningHubAppName: "RH 工作流",
+                    fileNameSuffix: `rh_${Date.now()}_${i + 1}`,
+                });
+                next.push({ url: urls[i], fileName: saved.fileName, placed: false });
+            } catch (error) {
+                next.push({ url: urls[i], fileName: "", placed: false, error: error?.message || String(error) });
+            }
+        }
+        setResults(next);
+        setPlaceToken(token);
+        notifyResultFilesChanged({ folderToken: token });
+        const names = next.filter((item) => item.fileName).map((item) => item.fileName);
+        if (!names.length) {
+            setPlaceNote("结果下载失败，请检查网络或点链接打开");
+            setProgress("完成");
+            return;
+        }
+        try {
+            await performAutoPlace(names, "RH 工作流 生成", placeContext?.bounds ?? null, token, placeContext?.docId ?? null, {
+                force: true,
+                group: true,
+                fallbackToActive: true,
+            });
+            setResults(next.map((item) => (item.fileName ? { ...item, placed: true } : item)));
+            const autoOn = readAutoReturnEnabled();
+            const countText = names.length > 1 ? `已贴回画布（${names.length} 张成组）` : "已贴回画布";
+            setPlaceNote(autoOn ? countText : `${countText} · 全局自动贴回是关的，这里按运行结果直接贴`);
+            pushStatus?.("生成结果已贴回画布", 4000);
+        } catch (error) {
+            setPlaceNote(`已保存，但贴回失败：${error?.reason || error?.message || String(error)}`);
+        }
+        setProgress("完成");
+    }, [placeContext, pushStatus]);
+
+    const handlePlaceNow = useCallback(async () => {
+        const names = results.filter((item) => item.fileName).map((item) => item.fileName);
+        if (!names.length || !placeToken) {
+            setPlaceNote("没有可贴回的结果");
+            return;
+        }
+        try {
+            await performAutoPlace(names, "RH 工作流 生成", placeContext?.bounds ?? null, placeToken, placeContext?.docId ?? null, {
+                force: true,
+                group: true,
+                fallbackToActive: true,
+            });
+            setResults((prev) => prev.map((item) => (item.fileName ? { ...item, placed: true } : item)));
+            setPlaceNote(names.length > 1 ? `已贴回画布（${names.length} 张成组）` : "已贴回画布");
+        } catch (error) {
+            setPlaceNote(`贴回失败：${error?.reason || error?.message || String(error)}`);
+        }
+    }, [placeContext, placeToken, results]);
+
     const handleRun = useCallback(async () => {
         setRunError("");
         if (!apiKeyTrim) {
@@ -327,9 +411,16 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
             );
             if (res.taskId) setTaskId(res.taskId);
             if (res.success) {
-                setResults(res.fileUrls || []);
+                const urls = res.fileUrls || [];
+                setResults(urls.map((url) => ({ url, fileName: "", placed: false })));
+                setPlaceNote("");
                 setProgress(res.message || "完成");
                 pushStatus?.(res.message || "完成", 5000);
+                /* 和本地 ComfyUI 一样：先把结果存进回图缓存，再自动贴回画布 */
+                if (urls.length) {
+                    setProgress("回传图片…");
+                    await bringResultsBack(urls);
+                }
             } else {
                 setProgress("");
                 setRunError(res.message || "任务失败");
@@ -342,7 +433,7 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
             setRunning(false);
             abortRef.current = null;
         }
-    }, [apiKeyTrim, schemaLoaded, changedRows, workflowIdTrim, options, pushStatus]);
+    }, [apiKeyTrim, schemaLoaded, changedRows, workflowIdTrim, options, pushStatus, bringResultsBack]);
 
     const handleCancel = useCallback(() => {
         if (abortRef.current) abortRef.current.abort();
@@ -510,17 +601,25 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
 
             {results.length > 0 && (
                 <SettingsCard icon={<span className="comfy-rh-badge">图</span>} title="输出结果" defaultOpen>
+                    {placeNote && <p className={`comfy-rh-wf-place ${results.some((item) => item.placed) ? "is-ok" : ""}`}>{placeNote}</p>}
+                    {!results.some((item) => item.placed) && results.some((item) => item.fileName) && placeToken ? (
+                        <button type="button" className="comfy-rh-key-btn comfy-rh-wf-place-btn" onClick={handlePlaceNow}>贴回画布</button>
+                    ) : null}
                     <ul className="comfy-rh-wf-results">
-                        {results.map((url, index) => (
-                            <li key={url}>
+                        {results.map((item, index) => (
+                            <li key={`${item.url}_${index}`}>
+                                <span className="comfy-rh-wf-results-main">
+                                    {item.placed ? "已贴回画布" : item.fileName ? "已保存" : "仅下载失败"} · 结果 {index + 1}
+                                    {item.fileName ? <span className="comfy-rh-wf-url">{shortValue(item.fileName, 40)}</span> : null}
+                                </span>
                                 <button
                                     type="button"
                                     className="comfy-rh-link"
-                                    onClick={() => safeOpenExternal(url, { pushStatus })}
+                                    onClick={() => safeOpenExternal(item.url, { pushStatus })}
                                 >
-                                    结果 {index + 1} · 打开链接
+                                    原始链接
                                 </button>
-                                <span className="comfy-rh-wf-url">{shortValue(url, 64)}</span>
+                                {item.error ? <span className="comfy-rh-wf-url">{shortValue(item.error, 64)}</span> : null}
                             </li>
                         ))}
                     </ul>
