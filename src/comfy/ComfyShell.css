@@ -260,7 +260,16 @@
     min-height: 0;
     flex-direction: column;
     gap: 8px;
+    padding: 8px;
+    box-sizing: border-box;
     overflow: auto;
+}
+
+/* 面板内统一左右边距：RhWorkPanel 根节点自带 padding 与 min-height:100vh，
+   会把内部卡片再内缩一圈、与账户卡左右不齐，这里强制清零，由子页统一 8px 内边距 */
+.comfy-rh-work > .rh-work {
+    padding: 0 !important;
+    min-height: 0 !important;
 }
 
 /* 面板变矮时卡片不被压扁截断：卡片保持自然高度，由子页滚动 */
@@ -341,7 +350,7 @@
 }
 
 .comfy-rh-hint {
-    margin: 2px 0 0;
+    margin: 6px 0 0;
     font-size: 11px;
     line-height: 1.5;
     color: rgba(255, 255, 255, 0.62);
@@ -384,6 +393,26 @@
     line-height: 1.3;
 }
 
+.comfy-rh-mode-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.comfy-rh-mode-tag {
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(163, 190, 244, 0.24);
+    color: #d3e0ff;
+    font-size: 9px;
+    font-style: normal;
+    font-weight: 650;
+    line-height: 1.2;
+}
+
 .comfy-rh-mode small {
     color: rgba(255, 255, 255, 0.45);
     font-size: 10px;
@@ -421,6 +450,7 @@
     background: rgba(0, 0, 0, 0.28);
     color: #eef2fb;
     font-size: 12px;
+    box-sizing: border-box;
 }
 
 .comfy-rh-key-input:focus {
@@ -437,6 +467,7 @@
     color: rgba(255, 255, 255, 0.82);
     font-size: 11px;
     font-weight: 650;
+    box-sizing: border-box;
     cursor: pointer;
 }
 
@@ -493,8 +524,9 @@
     min-height: 0;
     flex-direction: column;
     gap: 8px;
+    padding: 8px;
+    box-sizing: border-box;
     overflow: auto;
-    padding-bottom: 8px;
 }
 
 .comfy-rh-wf-head {
@@ -502,7 +534,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 4px;
+    min-height: 30px;
+    margin-bottom: 6px;
 }
 
 .comfy-rh-wf-label {
@@ -513,19 +546,19 @@
 
 .comfy-rh-wf-id {
     width: 100%;
-    margin-bottom: 2px;
+    margin: 0;
 }
 
 .comfy-rh-wf-options {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 6px;
-    margin-top: 8px;
+    gap: 8px;
+    margin-top: 10px;
 }
 
 .comfy-rh-wf-opt {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
 }
 
@@ -537,10 +570,14 @@
     color: rgba(255, 255, 255, 0.55);
     font-size: 10px;
     font-weight: 650;
+    line-height: 1.2;
 }
 
-.comfy-rh-wf-opt select {
+.comfy-rh-wf-opt select,
+.comfy-rh-wf-opt input {
+    width: 100%;
     height: 30px;
+    box-sizing: border-box;
 }
 
 .comfy-rh-wf-run {
@@ -653,4 +690,16 @@
     flex: 1 1 auto;
     min-height: 0;
     flex-direction: column;
+}
+
+/* RH 子页：完全隐藏滚动条（UXP 原生灰条过丑），滚动仍可用滚轮 */
+.comfy-rh-cloud,
+.comfy-rh-workflow {
+    scrollbar-width: none;
+}
+
+.comfy-rh-cloud::-webkit-scrollbar,
+.comfy-rh-workflow::-webkit-scrollbar {
+    width: 0;
+    height: 0;
 }

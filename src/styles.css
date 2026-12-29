@@ -40,3 +40,23 @@ select {
 .tabsection > * {
     margin: 0;
 }
+
+/* ---- 滚动条统一 ---- */
+/* UXP 的原生滚动条又粗又带箭头，全局统一成细条，避免面板里出现默认灰条 */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.3);
+}

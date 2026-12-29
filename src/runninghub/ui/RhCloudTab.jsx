@@ -20,8 +20,8 @@ syncRhBuiltinMigrationsToLocalStorage();
 const ACCOUNT_CACHE_MS = 60 * 1000;
 
 const KEY_MODES = [
-    { id: "enterprise", label: "企业级-共享", detail: "扣余额", keyUrl: "https://www.runninghub.cn/enterprise-api/sharedApi", placeholder: "粘贴企业级/共享 API Key" },
-    { id: "consumer", label: "消费级-会员", detail: "扣 RH 币", keyUrl: "https://www.runninghub.cn/enterprise-api/consumerApi", placeholder: "粘贴消费级/会员 API Key" },
+    { id: "consumer", label: "个人", detail: "扣 RH 币 · 不能并发", keyUrl: "https://www.runninghub.cn/enterprise-api/consumerApi", placeholder: "粘贴个人（消费级-会员）API Key" },
+    { id: "enterprise", label: "企业", detail: "扣余额 · 可并发", keyUrl: "https://www.runninghub.cn/enterprise-api/sharedApi", placeholder: "粘贴企业（企业级-共享）API Key" },
 ];
 
 function rhTabErrorMessage(error) {
@@ -149,7 +149,7 @@ export function RhCloudTab({
                 {!apiKeyTrim && <p className="comfy-rh-hint">填入 RunningHub API Key 后即可读取余额、加载云端应用并运行。</p>}
                 {statusError && <p className="comfy-rh-hint is-error">{statusError}</p>}
                 <div className="comfy-rh-key">
-                    <div className="comfy-rh-key-modes" role="tablist" aria-label="API Key 类型">
+                    <div className="comfy-rh-key-modes" role="tablist" aria-label="账户类型">
                         {KEY_MODES.map((item) => (
                             <button
                                 key={item.id}
@@ -159,7 +159,10 @@ export function RhCloudTab({
                                 className={`comfy-rh-mode${modeId === item.id ? " is-active" : ""}`}
                                 onClick={() => setApiKeyMode(item.id)}
                             >
-                                <span>{item.label}</span>
+                                <span className="comfy-rh-mode-title">
+                                    {item.label}
+                                    {modeId === item.id && <em className="comfy-rh-mode-tag">使用中</em>}
+                                </span>
                                 <small>{item.detail}</small>
                             </button>
                         ))}
