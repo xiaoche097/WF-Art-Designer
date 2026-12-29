@@ -235,7 +235,7 @@ function clonePendingUploads(src) {
 }
 
 function wfaBatchFreezeBlocker({ apiKeyTrim, webappIdTrim, normalizedRows, fieldValues, pendingUploads, imageModes }) {
-    if (!apiKeyTrim) return { message: "请先在「设置」中填写 API Key", ms: 4000 };
+    if (!apiKeyTrim) return { message: "请先在「RunningHub 账户」卡片里填写 API Key", ms: 4000 };
     if (!webappIdTrim) return { message: "请先在工作台顶部选择 AI 应用", ms: 4000 };
     if (!Array.isArray(normalizedRows) || normalizedRows.length === 0) {
         return { message: "请等待应用加载完成后再加入批处理", ms: 4000 };
@@ -743,7 +743,7 @@ function RhWorkbenchAppSelect({ savedApps, webappId, setWebappId, onOpenSettings
             <div
                 ref={containerRef}
                 className={`rh-work-app-control-box ${isVisible ? "is-dropdown-open" : ""}${disabled ? " is-disabled" : ""}`}
-                title={disabled ? "请先在「设置」中填写 API Key" : undefined}
+                title={disabled ? "请先在「RunningHub 账户」卡片里填写 API Key" : undefined}
             >
 
 
@@ -1214,7 +1214,7 @@ export function RhWorkPanel({
     }), [apiKeyTrim, webappIdTrim, appMeta, apiKeyMode, apiKeyModeLabel, normalizedRows, fieldValues, pendingUploads, mediaRows, imageLongEdgeMax, uploadImageFormatValue]);
 
     const runRhPreflight = useCallback(async (snap, uploadInfo, runningCountForWarn = 0) => {
-        if (!snap?.apiKeyTrim) return { ok: false, message: "请先在「设置」中填写 API Key" };
+        if (!snap?.apiKeyTrim) return { ok: false, message: "请先在「RunningHub 账户」卡片里填写 API Key" };
         if (!snap?.webappIdTrim) return { ok: false, message: "请先在工作台顶部选择 AI 应用" };
         if (!Array.isArray(snap.normalizedRows) || snap.normalizedRows.length === 0) {
             return { ok: false, message: "请等待应用加载完成" };
@@ -1316,7 +1316,7 @@ export function RhWorkPanel({
         setLoadError("");
         setRunError("");
         if (!canLoadDefinition) {
-            setLoadError("请先在设置中填写 API Key");
+            setLoadError("请先在「RunningHub 账户」卡片里填写 API Key");
             return;
         }
         if (!webappIdTrim) {
@@ -1530,7 +1530,7 @@ export function RhWorkPanel({
     const handleRunSingle = useCallback(async () => {
         setRunError("");
         if (!apiKeyTrim) {
-            setRunError("请先在「设置」中填写 API Key");
+            setRunError("请先在「RunningHub 账户」卡片里填写 API Key");
             return;
         }
         if (!webappIdTrim) {
@@ -1897,7 +1897,7 @@ export function RhWorkPanel({
                             {loadError ||
                                 runError ||
                                 (!canLoadDefinition
-                                    ? "请先在「设置」中填写 API Key。"
+                                    ? "请先在「RunningHub 账户」卡片里填写 API Key。"
                                     : "请先选择 AI 应用。")}
                         </div>
                     )}

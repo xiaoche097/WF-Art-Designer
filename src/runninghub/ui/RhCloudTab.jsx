@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePersistedState } from "../../hooks/usePersistedState.js";
 import { useRhApiKey } from "../hooks/useRhApiKey.js";
-import { RhApiKeySettingsBlock } from "./RhApiKeySettingsBlock.jsx";
 import { RhWorkPanel } from "./RhWorkPanel.jsx";
 import { SettingsCard } from "../../components/settings/SettingsCard.jsx";
+import { safeOpenExternal } from "../../utils/safeOpenExternal.js";
 import { rhFetchAccountStatus } from "../taskApi.js";
 import { RH_DEFAULT_BASE_URL } from "../constants.js";
 import { formatRhError } from "../rhErrorCodes.js";
@@ -18,6 +18,11 @@ import {
 syncRhBuiltinMigrationsToLocalStorage();
 
 const ACCOUNT_CACHE_MS = 60 * 1000;
+
+const KEY_MODES = [
+    { id: "enterprise", label: "企业级-共享", detail: "扣余额", keyUrl: "https://www.runninghub.cn/enterprise-api/sharedApi", placeholder: "粘贴企业级/共享 API Key" },
+    { id: "consumer", label: "消费级-会员", detail: "扣 RH 币", keyUrl: "https://www.runninghub.cn/enterprise-api/consumerApi", placeholder: "粘贴消费级/会员 API Key" },
+];
 
 function rhTabErrorMessage(error) {
     return formatRhError({
@@ -50,6 +55,25 @@ export function RhCloudTab({
     const bootstrappedRef = useRef(false);
 
     const apiKeyTrim = (apiKey || "").trim();
+    const modeId = apiKeyMode === "consumer" ? "consumer" : "enterprise";
+    const activeMode = useMemo(() => KEY_MODES.find((item) => item.id === modeId) || KEY_MODES[0], [modeId]);
+    const savedKeyForMode = String((apiKeys || {})[modeId] || "").trim();
+    const [keyDraft, setKeyDraft] = useState(savedKeyForMode);
+    const [showKey, setShowKey] = useState(false);
+
+    useEffect(() => {
+        setKeyDraft(String((apiKeys || {})[modeId] || "").trim());
+    }, [apiKeys, modeId]);
+
+    const saveKey = useCallback(() => {
+        const next = keyDraft.trim();
+        setApiKeyForMode(modeId, next);
+        setApiKeyMode(modeId);
+        accountCacheUntilRef.current = 0;
+        if (typeof pushStatus === "function") {
+            pushStatus(next ? `已保存${activeMode.label} API Key，正在读取账户状态…` : "已清空该类型的 API Key", 3000);
+        }
+    }, [keyDraft, modeId, setApiKeyForMode, setApiKeyMode, activeMode, pushStatus]);
 
     const fetchAccountStatus = useCallback((force) => {
         const key = (apiKey || "").trim();
@@ -124,13 +148,51 @@ export function RhCloudTab({
                 </div>
                 {!apiKeyTrim && <p className="comfy-rh-hint">填入 RunningHub API Key 后即可读取余额、加载云端应用并运行。</p>}
                 {statusError && <p className="comfy-rh-hint is-error">{statusError}</p>}
-                <RhApiKeySettingsBlock
-                    apiKeys={apiKeys}
-                    apiKeyMode={apiKeyMode}
-                    setApiKeyForMode={setApiKeyForMode}
-                    setApiKeyMode={setApiKeyMode}
-                    pushStatus={pushStatus}
-                />
+                <div className="comfy-rh-key">
+                    <div className="comfy-rh-key-modes" role="tablist" aria-label="API Key 类型">
+                        {KEY_MODES.map((item) => (
+                            <button
+                                key={item.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={modeId === item.id}
+                                className={`comfy-rh-mode${modeId === item.id ? " is-active" : ""}`}
+                                onClick={() => setApiKeyMode(item.id)}
+                            >
+                                <span>{item.label}</span>
+                                <small>{item.detail}</small>
+                            </button>
+                        ))}
+                    </div>
+                    <div className="comfy-rh-key-row">
+                        <input
+                            type={showKey ? "text" : "password"}
+                            className="comfy-rh-key-input"
+                            aria-label={`${activeMode.label} API Key`}
+                            value={keyDraft}
+                            placeholder={activeMode.placeholder}
+                            onChange={(event) => setKeyDraft(event.target.value)}
+                        />
+                        <button type="button" className="comfy-rh-key-btn" onClick={() => setShowKey((v) => !v)}>
+                            {showKey ? "隐藏" : "显示"}
+                        </button>
+                        <button type="button" className="comfy-rh-key-btn is-primary" onClick={saveKey}>
+                            保存
+                        </button>
+                    </div>
+                    <div className="comfy-rh-key-foot">
+                        <span className={savedKeyForMode ? "is-ok" : "is-empty"}>
+                            {savedKeyForMode ? "该类型已保存 Key" : "该类型还未保存 Key"}
+                        </span>
+                        <button
+                            type="button"
+                            className="comfy-rh-link"
+                            onClick={() => safeOpenExternal(activeMode.keyUrl, { pushStatus })}
+                        >
+                            去 RunningHub 取 Key
+                        </button>
+                    </div>
+                </div>
             </SettingsCard>
             <div className="comfy-rh-work">
                 <RhWorkPanel
