@@ -206,28 +206,34 @@
     }
 }
 
-/* ---- ComfyUI 子页切换：本地 ComfyUI / RunningHub 云端 ---- */
+/* ---- ComfyUI 子页切换：本地 ComfyUI / RH 云端 / RH 工作流 ---- */
 .comfy-subtabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
     padding: 4px;
     margin: 6px 0 8px;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.2);
+    flex: 0 0 auto;
 }
 
 .comfy-subtab {
-    min-height: 30px;
+    min-width: 0;
+    min-height: 28px;
+    padding: 0 4px;
+    overflow: hidden;
     border: 1px solid transparent;
     border-radius: 7px;
     background: transparent;
     color: rgba(255, 255, 255, 0.66);
     cursor: pointer;
     font: inherit;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
@@ -255,6 +261,18 @@
     flex-direction: column;
     gap: 8px;
     overflow: auto;
+}
+
+/* 面板变矮时卡片不被压扁截断：卡片保持自然高度，由子页滚动 */
+.comfy-rh-cloud > .wfa-card,
+.comfy-rh-workflow > .wfa-card {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
+.comfy-rh-cloud .card-content,
+.comfy-rh-workflow .card-content {
+    overflow: visible;
 }
 
 .comfy-rh-badge {

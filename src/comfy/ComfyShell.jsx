@@ -1637,7 +1637,7 @@ export function ComfyShell({
                         onClick={() => setComfyTab("local")}>本地 ComfyUI</button>
                     <button type="button" role="tab" aria-selected={comfyTab === "rh"}
                         className={`comfy-subtab${comfyTab === "rh" ? " is-active" : ""}`}
-                        onClick={() => setComfyTab("rh")}>RunningHub 云端</button>
+                        onClick={() => setComfyTab("rh")}>RH 云端</button>
                     <button type="button" role="tab" aria-selected={comfyTab === "rhw"}
                         className={`comfy-subtab${comfyTab === "rhw" ? " is-active" : ""}`}
                         onClick={() => setComfyTab("rhw")}>RH 工作流</button>
