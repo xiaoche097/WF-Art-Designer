@@ -10,9 +10,10 @@ import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, ren
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
 import "./RetouchShell.css";
 
+const DEFAULT_MODE = "mode5";
 const MODES = [
-    ["mode1", "柔和曲线"],
     ["mode5", "色阶调色"],
+    ["mode1", "柔和曲线"],
     ["mode2", "可选颜色"],
     ["mode3", "渐变映射"],
     ["mode4", "通道混合"],
@@ -236,7 +237,7 @@ function BatchRecolor({ connected }) {
                     const image = await referenceFromFile(file);
                     added.push({
                         id: ++nextId.current, image, file, name: (file.name.replace(/\.[^.]+$/, "").trim() || "新 SKU").slice(0, 160),
-                        enabled: true, mode: "mode1", strength: 100, region: null,
+                        enabled: true, mode: DEFAULT_MODE, strength: 100, region: null,
                     });
                 } catch (error) { errors.push(`${file.name}：${error.message}`); }
             }
