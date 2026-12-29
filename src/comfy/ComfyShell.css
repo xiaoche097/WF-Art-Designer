@@ -713,3 +713,21 @@
 .comfy-rh-wf-images .rh-xlup-field {
     margin: 0;
 }
+
+.comfy-rh-wf-image-slot {
+    display: grid;
+    gap: 4px;
+}
+
+.comfy-rh-wf-image-name {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.55);
+    word-break: break-all;
+}
+
+.comfy-rh-wf-image-alt {
+    justify-self: start;
+    font-size: 11px;
+}

@@ -3,14 +3,22 @@
  * 与「RH 应用」子页并存，走 /task/openapi/create（workflowId + nodeInfoList）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { core, app } from "photoshop";
 import { usePersistedState } from "../../hooks/usePersistedState.js";
 import { useRhApiKey } from "../hooks/useRhApiKey.js";
 import { SettingsCard } from "../../components/settings/SettingsCard.jsx";
 import { safeOpenExternal } from "../../utils/safeOpenExternal.js";
 import { isInWebView, wfArtAssistantPickImageFileToUploadSession, wfArtAssistantReleaseUploadSession } from "../../bridge/uxpBridge.js";
+import { captureAll } from "../../components/ImageUpload/captureUtils.js";
 import { RH_DEFAULT_BASE_URL } from "../constants.js";
 import { rhUploadBinary } from "../upload.js";
 import { formatRhError } from "../rhErrorCodes.js";
+import { normalizeRhImageLongEdgeMax } from "../rhImageLongEdge.js";
+import {
+    RH_PS_CAPTURE_JPEG_QUALITY,
+    rhCaptureFileName,
+    stripBase64FromDataUrl,
+} from "./wfaRhWorkPanelLogic.js";
 import { RhImagePreviewField } from "./RhImagePreviewField.jsx";
 import {
     buildWorkflowNodeInfoList,
@@ -42,6 +50,29 @@ function readFileAsDataUrl(file) {
         reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
         reader.readAsDataURL(file);
     });
+}
+
+/** 抓 PS 当前画布：和本地 ComfyUI 完全同一条链路（captureAll + 保留 uploadSession 直接喂上传） */
+async function capturePsCanvas(longEdgeMax, uploadImageFormat) {
+    const opts = {
+        longEdgeMax: normalizeRhImageLongEdgeMax(longEdgeMax),
+        uploadEncodeFormat: uploadImageFormat || "png",
+        jpegQuality: RH_PS_CAPTURE_JPEG_QUALITY,
+        __retainUploadSession: true,
+    };
+    if (isInWebView()) return captureAll("canvas", opts);
+    let res;
+    await core.executeAsModal(async (executionContext) => {
+        const docId = app.activeDocument?.id;
+        if (!docId) throw new Error("[NO_DOC]请先打开一个文档");
+        const suspensionID = await executionContext.hostControl.suspendHistory({ documentID: docId, name: "RH 工作流截取" });
+        try {
+            res = await captureAll("canvas", opts);
+        } finally {
+            await executionContext.hostControl.resumeHistory(suspensionID);
+        }
+    }, { commandName: "RH 工作流截取" });
+    return res;
 }
 
 export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
@@ -150,7 +181,49 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
         });
     }, []);
 
-    const pickImage = useCallback(async (row) => {
+    /** 点图位：PS 里抓当前画布 → 上传 RunningHub；网页预览没有画布，退回选本机文件 */
+    const captureToSlot = useCallback(async (row) => {
+        if (!apiKeyTrim) {
+            setRunError("请先在「RunningHub 账户」卡片里填写 API Key");
+            return;
+        }
+        const key = workflowRowKey(row);
+        setImageBusy(key);
+        setRunError("");
+        try {
+            const capture = await capturePsCanvas(sharedSettings.uploadLongEdgeMax, sharedSettings.uploadImageFormat);
+            if (!capture) throw new Error("抓取画布失败，请确认已打开文档");
+            const sessionId = String(capture.uploadSessionId || "").trim();
+            const base64 = sessionId ? "" : stripBase64FromDataUrl(capture.uploadBase64);
+            if (!sessionId && !base64) throw new Error("画布为空，没取到图像");
+            const mimeType = capture.mimeType || "image/png";
+            const asset = await rhUploadBinary(
+                RH_DEFAULT_BASE_URL,
+                apiKeyTrim,
+                base64,
+                rhCaptureFileName("rh_workflow", mimeType),
+                mimeType,
+                { uploadSessionId: sessionId }
+            );
+            putImage(row, {
+                fileName: asset.fileName,
+                mimeType,
+                pending: {
+                    previewBase64: capture.previewBase64,
+                    aspectRatio: capture.uploadWidth && capture.uploadHeight ? capture.uploadWidth / capture.uploadHeight : null,
+                },
+            });
+            pushStatus?.(`已抓取画布并上传：${shortValue(asset.fileName, 36)}`, 3000);
+            if (sessionId) wfArtAssistantReleaseUploadSession(sessionId).catch(() => {});
+        } catch (error) {
+            setRunError(formatRhError({ message: error?.message, status: error?.status, rawBody: error?.rawBody }));
+        } finally {
+            setImageBusy("");
+        }
+    }, [apiKeyTrim, putImage, pushStatus, sharedSettings.uploadImageFormat, sharedSettings.uploadLongEdgeMax]);
+
+    /** 备用通道：从本机选一张图（UXP 走宿主文件选择器，网页预览走 input[type=file]） */
+    const pickImageFromFile = useCallback(async (row) => {
         if (!apiKeyTrim) {
             setRunError("请先在「RunningHub 账户」卡片里填写 API Key");
             return;
@@ -191,6 +264,11 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
             setImageBusy("");
         }
     }, [apiKeyTrim, putImage, pushStatus]);
+
+    const pickImage = useCallback((row) => {
+        if (!isInWebView()) return pickImageFromFile(row);
+        return captureToSlot(row);
+    }, [captureToSlot, pickImageFromFile]);
 
     const onFileChosen = useCallback(async (event) => {
         const file = event.target.files && event.target.files[0];
@@ -362,18 +440,28 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                             const key = workflowRowKey(row);
                             const slot = images[key];
                             return (
-                                <RhImagePreviewField
-                                    key={key}
-                                    label={`图${index + 1} · #${row.nodeId}${row.classType ? ` ${row.classType}` : ""}`}
-                                    pending={slot?.pending}
-                                    busy={imageBusy === key}
-                                    onCapture={() => pickImage(row)}
-                                    onClear={() => clearImage(row)}
-                                />
+                                <div className="comfy-rh-wf-image-slot" key={key}>
+                                    <RhImagePreviewField
+                                        label={`图${index + 1} · #${row.nodeId}${row.classType ? ` ${row.classType}` : ""}`}
+                                        pending={slot?.pending}
+                                        busy={imageBusy === key}
+                                        onCapture={() => pickImage(row)}
+                                        onClear={() => clearImage(row)}
+                                    />
+                                    {slot?.fileName && <p className="comfy-rh-wf-image-name">{shortValue(slot.fileName, 48)}</p>}
+                                    <button
+                                        type="button"
+                                        className="comfy-rh-link comfy-rh-wf-image-alt"
+                                        disabled={imageBusy === key}
+                                        onClick={() => pickImageFromFile(row)}
+                                    >
+                                        改从本机选图
+                                    </button>
+                                </div>
                             );
                         })}
                     </div>
-                    <p className="comfy-rh-hint">点图位从本机选图，选完自动上传到 RunningHub；不放图就用工作流自带默认图。</p>
+                    <p className="comfy-rh-hint">点图位抓取 PS 当前画布，抓完自动上传到 RunningHub；也可以改从本机选图。不放图就用工作流自带默认图。</p>
                 </SettingsCard>
             )}
 
