@@ -25,36 +25,39 @@ function pushCostLine(parts, label, value) {
 
 function chargedParts(before, after, labels) {
     const parts = [];
+    pushCostLine(parts, labels.point, deltaBetween(before, after, "remainPoint"));
     pushCostLine(parts, labels.money, deltaBetween(before, after, "remainMoney"));
     pushCostLine(parts, labels.coins, deltaBetween(before, after, "remainCoins"));
     return parts;
 }
 
+const COST_LABELS = {
+    point: "积分 -",
+    money: "余额 -",
+    coins: "RH币 -",
+};
+
 export function buildRhSuccessSecondaryLine(elapsedSec, before, after) {
     const timePart = `耗时 ${Number(elapsedSec).toFixed(1)}s`;
     if (!before || !after) return `${timePart} · 扣费：未能对比余额`;
 
-    const costs = chargedParts(before, after, {
-        money: "余额 -",
-        coins: "RH币 -",
-    });
-    return costs.length ? `${timePart} · ${costs.join(" · ")}` : `${timePart} · 余额/RH币未见变化（可能延迟结算）`;
+    const costs = chargedParts(before, after, COST_LABELS);
+    return costs.length ? `${timePart} · ${costs.join(" · ")}` : `${timePart} · 积分/余额未见变化（可能延迟结算）`;
 }
 
 export function buildRhCostLine(before, after) {
     if (!before || !after) return "扣费：未能对比余额";
-    const costs = chargedParts(before, after, {
-        money: "余额 -",
-        coins: "RH币 -",
-    });
-    return costs.length ? costs.join(" · ") : "余额/RH币未见变化（可能延迟结算）";
+    const costs = chargedParts(before, after, COST_LABELS);
+    return costs.length ? costs.join(" · ") : "积分/余额未见变化（可能延迟结算）";
 }
 
 export function formatRhAccountIdleHint(account) {
     if (!account) return "";
     const remainMoney = String(account.remainMoney || "").trim();
     const remainCoins = String(account.remainCoins || "").trim();
+    const remainPoint = String(account.remainPoint || "").trim();
     return [
+        remainPoint ? `积分 ${remainPoint}` : "",
         remainMoney ? `余额 ${remainMoney}` : "",
         remainCoins ? `RH币 ${remainCoins}` : "",
     ].filter(Boolean).join(" · ");

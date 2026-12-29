@@ -703,3 +703,13 @@
     width: 0;
     height: 0;
 }
+
+/* RH 工作流图片输入图位：与参数卡同一 8px 节奏 */
+.comfy-rh-wf-images {
+    display: grid;
+    gap: 8px;
+}
+
+.comfy-rh-wf-images .rh-xlup-field {
+    margin: 0;
+}

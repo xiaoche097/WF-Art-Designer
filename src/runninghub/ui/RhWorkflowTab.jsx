@@ -1,5 +1,5 @@
 /**
- * RunningHub 工作流子页：填 workflowId → 读取节点参数 → 改参数 → 运行 → 看结果。
+ * RunningHub 工作流子页：填 workflowId → 读取节点参数 → 改参数 / 放图 → 运行 → 看结果。
  * 与「RH 应用」子页并存，走 /task/openapi/create（workflowId + nodeInfoList）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,12 +7,16 @@ import { usePersistedState } from "../../hooks/usePersistedState.js";
 import { useRhApiKey } from "../hooks/useRhApiKey.js";
 import { SettingsCard } from "../../components/settings/SettingsCard.jsx";
 import { safeOpenExternal } from "../../utils/safeOpenExternal.js";
+import { isInWebView, wfArtAssistantPickImageFileToUploadSession, wfArtAssistantReleaseUploadSession } from "../../bridge/uxpBridge.js";
 import { RH_DEFAULT_BASE_URL } from "../constants.js";
+import { rhUploadBinary } from "../upload.js";
 import { formatRhError } from "../rhErrorCodes.js";
+import { RhImagePreviewField } from "./RhImagePreviewField.jsx";
 import {
     buildWorkflowNodeInfoList,
     fetchRhWorkflowInputs,
     initialWorkflowValues,
+    isWorkflowImageRow,
     runRhWorkflowAndWait,
     workflowRowKey,
 } from "../rhWorkflowApi.js";
@@ -31,6 +35,15 @@ function shortValue(value, max = 40) {
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+        reader.readAsDataURL(file);
+    });
+}
+
 export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
     const { pushStatus } = sharedSettings;
     const { apiKey } = useRhApiKey();
@@ -40,6 +53,8 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
     const [options, setOptions] = usePersistedState(WORKFLOW_OPTIONS_KEY, { instanceType: "", retainSeconds: "", accessPassword: "" });
     const [rows, setRows] = useState([]);
     const [values, setValues] = useState({});
+    const [images, setImages] = useState({});
+    const [imageBusy, setImageBusy] = useState("");
     const [schemaFor, setSchemaFor] = useState("");
     const [loadError, setLoadError] = useState("");
     const [runError, setRunError] = useState("");
@@ -50,6 +65,8 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
     const [results, setResults] = useState([]);
     const [filter, setFilter] = useState("");
     const abortRef = useRef(null);
+    const fileInputRef = useRef(null);
+    const fileTargetRef = useRef(null);
 
     useEffect(() => () => {
         if (abortRef.current) abortRef.current.abort();
@@ -58,15 +75,23 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
     const workflowIdTrim = workflowId.trim();
     const schemaLoaded = schemaFor === workflowIdTrim && rows.length > 0;
 
-    const changedRows = useMemo(() => buildWorkflowNodeInfoList(rows, values), [rows, values]);
+    const imageRows = useMemo(() => rows.filter((row) => isWorkflowImageRow(row)), [rows]);
+    const paramRows = useMemo(() => rows.filter((row) => !isWorkflowImageRow(row)), [rows]);
+
+    const changedRows = useMemo(() => buildWorkflowNodeInfoList(rows, values, images), [rows, values, images]);
+    const changedParamCount = useMemo(() => buildWorkflowNodeInfoList(rows, values).length, [rows, values]);
+    const filledImageCount = useMemo(
+        () => imageRows.filter((row) => images[workflowRowKey(row)]?.fileName).length,
+        [imageRows, images]
+    );
 
     const visibleRows = useMemo(() => {
         const keyword = filter.trim().toLowerCase();
-        if (!keyword) return rows;
-        return rows.filter((row) =>
+        if (!keyword) return paramRows;
+        return paramRows.filter((row) =>
             `${row.nodeId} ${row.classType} ${row.fieldName}`.toLowerCase().includes(keyword)
         );
-    }, [rows, filter]);
+    }, [paramRows, filter]);
 
     const loadSchema = useCallback(async () => {
         setLoadError("");
@@ -86,11 +111,14 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
             const { rows: nextRows } = await fetchRhWorkflowInputs(RH_DEFAULT_BASE_URL, apiKeyTrim, workflowIdTrim);
             setRows(nextRows);
             setValues(initialWorkflowValues(nextRows));
+            setImages({});
             setSchemaFor(workflowIdTrim);
-            pushStatus?.(`已读取 ${nextRows.length} 个可编辑参数`, 3000);
+            const imageCount = nextRows.filter((row) => isWorkflowImageRow(row)).length;
+            pushStatus?.(`已读取 ${nextRows.length - imageCount} 个参数${imageCount ? `、${imageCount} 个图位` : ""}`, 3000);
         } catch (error) {
             setRows([]);
             setValues({});
+            setImages({});
             setSchemaFor("");
             setLoadError(formatRhError({ message: error?.message, status: error?.status }));
         } finally {
@@ -106,6 +134,87 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
         setValues(initialWorkflowValues(rows));
         pushStatus?.("参数已还原为工作流默认值", 2500);
     }, [rows, pushStatus]);
+
+    /** 图位：UXP 里走宿主文件选择 + RunningHub 上传；网页预览里退回 <input type=file> */
+    const putImage = useCallback((row, asset) => {
+        const key = workflowRowKey(row);
+        setImages((prev) => ({ ...prev, [key]: asset }));
+    }, []);
+
+    const clearImage = useCallback((row) => {
+        const key = workflowRowKey(row);
+        setImages((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    }, []);
+
+    const pickImage = useCallback(async (row) => {
+        if (!apiKeyTrim) {
+            setRunError("请先在「RunningHub 账户」卡片里填写 API Key");
+            return;
+        }
+        if (!isInWebView()) {
+            fileTargetRef.current = row;
+            fileInputRef.current?.click();
+            return;
+        }
+        const key = workflowRowKey(row);
+        setImageBusy(key);
+        setRunError("");
+        try {
+            const picked = await wfArtAssistantPickImageFileToUploadSession({ previewMaxEdge: 512 });
+            if (picked?.cancelled) return;
+            if (!picked?.ok) throw new Error(picked?.message || "选择图片失败");
+            const asset = await rhUploadBinary(
+                RH_DEFAULT_BASE_URL,
+                apiKeyTrim,
+                "",
+                picked.fileName,
+                picked.mimeType || "image/png",
+                { uploadSessionId: picked.uploadSessionId }
+            );
+            putImage(row, {
+                fileName: asset.fileName,
+                mimeType: picked.mimeType || "image/png",
+                pending: {
+                    previewBase64: picked.previewBase64,
+                    aspectRatio: picked.uploadWidth && picked.uploadHeight ? picked.uploadWidth / picked.uploadHeight : null,
+                },
+            });
+            pushStatus?.(`已上传图片：${shortValue(asset.fileName, 36)}`, 3000);
+            wfArtAssistantReleaseUploadSession(picked.uploadSessionId).catch(() => {});
+        } catch (error) {
+            setRunError(formatRhError({ message: error?.message, status: error?.status, rawBody: error?.rawBody }));
+        } finally {
+            setImageBusy("");
+        }
+    }, [apiKeyTrim, putImage, pushStatus]);
+
+    const onFileChosen = useCallback(async (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        const row = fileTargetRef.current;
+        if (!file || !row) return;
+        const key = workflowRowKey(row);
+        setImageBusy(key);
+        setRunError("");
+        try {
+            const dataUrl = await readFileAsDataUrl(file);
+            const base64 = dataUrl.split(",")[1] || "";
+            const asset = await rhUploadBinary(RH_DEFAULT_BASE_URL, apiKeyTrim, base64, file.name, file.type || "image/png");
+            putImage(row, {
+                fileName: asset.fileName,
+                mimeType: file.type || "image/png",
+                pending: { previewBase64: dataUrl, aspectRatio: null },
+            });
+        } catch (error) {
+            setRunError(formatRhError({ message: error?.message, status: error?.status, rawBody: error?.rawBody }));
+        } finally {
+            setImageBusy("");
+        }
+    }, [apiKeyTrim, putImage]);
 
     const handleRun = useCallback(async () => {
         setRunError("");
@@ -187,7 +296,7 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                 />
                 {loadError && <p className="comfy-rh-hint is-error">{loadError}</p>}
                 {!schemaLoaded && !loadError && (
-                    <p className="comfy-rh-hint">在 RunningHub 工作流页面复制工作流 ID，读取后可改参数并直接运行。</p>
+                    <p className="comfy-rh-hint">在 RunningHub 工作流页面复制工作流 ID，读取后可改参数、放图并直接运行。</p>
                 )}
 
                 <div className="comfy-rh-wf-options">
@@ -237,12 +346,36 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                         还原参数
                     </button>
                     <span className="comfy-rh-wf-count">
-                        {schemaLoaded ? `已改 ${changedRows.length} / 共 ${rows.length}` : "尚未读取参数"}
+                        {schemaLoaded
+                            ? `已改 ${changedParamCount} / 共 ${paramRows.length}${imageRows.length ? ` · 图 ${filledImageCount}/${imageRows.length}` : ""}`
+                            : "尚未读取参数"}
                     </span>
                 </div>
                 {runError && <p className="comfy-rh-hint is-error">{runError}</p>}
                 {progress && <p className="comfy-rh-hint">{progress}{taskId ? ` · ${taskId}` : ""}</p>}
             </SettingsCard>
+
+            {schemaLoaded && imageRows.length > 0 && (
+                <SettingsCard icon={<span className="comfy-rh-badge">图</span>} title="图片输入" defaultOpen>
+                    <div className="comfy-rh-wf-images">
+                        {imageRows.map((row, index) => {
+                            const key = workflowRowKey(row);
+                            const slot = images[key];
+                            return (
+                                <RhImagePreviewField
+                                    key={key}
+                                    label={`图${index + 1} · #${row.nodeId}${row.classType ? ` ${row.classType}` : ""}`}
+                                    pending={slot?.pending}
+                                    busy={imageBusy === key}
+                                    onCapture={() => pickImage(row)}
+                                    onClear={() => clearImage(row)}
+                                />
+                            );
+                        })}
+                    </div>
+                    <p className="comfy-rh-hint">点图位从本机选图，选完自动上传到 RunningHub；不放图就用工作流自带默认图。</p>
+                </SettingsCard>
+            )}
 
             {schemaLoaded && (
                 <SettingsCard icon={<span className="comfy-rh-badge">参</span>} title="节点参数" defaultOpen>
@@ -305,6 +438,14 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                     </ul>
                 </SettingsCard>
             )}
+
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: "none" }}
+                onChange={onFileChosen}
+            />
         </div>
     );
 }

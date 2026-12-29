@@ -21,6 +21,7 @@ export {
     extractWorkflowResultUrls,
     flattenWorkflowInputs,
     initialWorkflowValues,
+    isWorkflowImageRow,
     parseWorkflowPrompt,
     workflowRowKey,
 } from "./rhWorkflowSchema.js";

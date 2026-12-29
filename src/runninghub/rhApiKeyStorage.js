@@ -28,7 +28,7 @@ function writeLocalStorage(key, value) {
 }
 
 function normalizeRhApiKeyMode(mode) {
-    /** 默认「个人」：未保存过类型时按消费级-会员（扣 RH 币）处理 */
+    /** 默认「个人」：未保存过类型时按消费级-会员（扣积分）处理 */
     return mode === RH_API_KEY_MODE_ENTERPRISE ? RH_API_KEY_MODE_ENTERPRISE : RH_API_KEY_MODE_CONSUMER;
 }
 

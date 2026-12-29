@@ -115,7 +115,7 @@ function StatusPanel({ bottom, closing, onClose, isSettingsOpen, onOpenSettings 
             <section className={`wfa-status-panel${closing ? " is-leaving" : ""}`} style={{ top: bottom }}>
                 <div className="wfa-status-panel-kicker">RunningHub</div>
                 <div className="wfa-status-panel-title">账户与任务状态</div>
-                <p className="wfa-status-panel-copy">余额和 RH 币以设置页刷新结果为准。</p>
+                <p className="wfa-status-panel-copy">余额和积分以 RunningHub 账户卡的刷新结果为准。</p>
                 {!isSettingsOpen && (
                     <button type="button" className="wfa-status-panel-action" onClick={onOpenSettings}>
                         打开设置

@@ -20,7 +20,7 @@ syncRhBuiltinMigrationsToLocalStorage();
 const ACCOUNT_CACHE_MS = 60 * 1000;
 
 const KEY_MODES = [
-    { id: "consumer", label: "个人", detail: "扣 RH 币 · 不能并发", keyUrl: "https://www.runninghub.cn/enterprise-api/consumerApi", placeholder: "粘贴个人（消费级-会员）API Key" },
+    { id: "consumer", label: "个人", detail: "扣积分 · 不能并发", keyUrl: "https://www.runninghub.cn/enterprise-api/consumerApi", placeholder: "粘贴个人（消费级-会员）API Key" },
     { id: "enterprise", label: "企业", detail: "扣余额 · 可并发", keyUrl: "https://www.runninghub.cn/enterprise-api/sharedApi", placeholder: "粘贴企业（企业级-共享）API Key" },
 ];
 
@@ -118,8 +118,15 @@ export function RhCloudTab({
 
     const balanceMoney = accountStatus?.remainMoney || "-";
     const balanceCoins = accountStatus?.remainCoins || "-";
+    const balancePoint = accountStatus?.remainPoint || "-";
     const statusLoading = Boolean(accountStatus?.loading);
     const statusError = accountStatus?.error || "";
+    /* 个人（消费级-会员）按积分扣费，企业级-共享按钱包余额扣费，这里按当前类型显示对应口径；
+       平台不同版本把「积分」放在 remainPoint 或 remainCoins 里，两个都兼容 */
+    const consumerPoint = balancePoint !== "-" ? balancePoint : balanceCoins;
+    const secondBalance = modeId === "consumer"
+        ? { label: "积分", value: consumerPoint }
+        : { label: "RH 币", value: balanceCoins };
 
     return (
         <div className="comfy-rh-cloud">
@@ -134,8 +141,8 @@ export function RhCloudTab({
                         <strong>{statusLoading && balanceMoney === "-" ? "加载中…" : balanceMoney}</strong>
                     </div>
                     <div className="comfy-rh-balance-item">
-                        <span>RH 币</span>
-                        <strong>{statusLoading && balanceCoins === "-" ? "加载中…" : balanceCoins}</strong>
+                        <span>{secondBalance.label}</span>
+                        <strong>{statusLoading && secondBalance.value === "-" ? "加载中…" : secondBalance.value}</strong>
                     </div>
                     <button
                         type="button"

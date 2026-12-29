@@ -7,6 +7,7 @@ import {
     extractWorkflowResultUrls,
     flattenWorkflowInputs,
     initialWorkflowValues,
+    isWorkflowImageRow,
     parseWorkflowPrompt,
     workflowRowKey,
 } from "./rhWorkflowSchema.js";
@@ -88,4 +89,31 @@ test("extractWorkflowResultUrls 去重并优先媒体链接", () => {
         { nested: { fileUrl: "https://cdn/x/page" } },
     ]);
     assert.deepEqual(urls, ["https://cdn/x/1.png", "https://cdn/x/2.jpg"]);
+});
+
+const IMAGE_PROMPT = {
+    4: { class_type: "LoadImage", inputs: { image: "default-uploaded.png", upload: "image" } },
+    6: { class_type: "CLIPTextEncode", inputs: { text: "a girl" } },
+};
+
+test("isWorkflowImageRow 只把 LoadImage 的图片字段当图位", () => {
+    const rows = flattenWorkflowInputs(IMAGE_PROMPT);
+    const imageRow = rows.find((row) => row.classType === "LoadImage");
+    assert.equal(isWorkflowImageRow(imageRow), true);
+    assert.equal(isWorkflowImageRow(rows.find((row) => row.fieldName === "text")), false);
+});
+
+test("buildWorkflowNodeInfoList 把图位上传后的文件名并入 nodeInfoList", () => {
+    const rows = flattenWorkflowInputs(IMAGE_PROMPT);
+    const imageRow = rows.find((row) => row.classType === "LoadImage");
+    const values = initialWorkflowValues(rows);
+    const key = workflowRowKey(imageRow);
+    const list = buildWorkflowNodeInfoList(rows, { ...values, [key]: "default-uploaded.png" }, { [key]: { fileName: "wf_upload_12345.png" } });
+    assert.deepEqual(list, [{ nodeId: "4", fieldName: "image", fieldValue: "wf_upload_12345.png" }]);
+});
+
+test("未放图时不下发图片字段，交给工作流默认图", () => {
+    const rows = flattenWorkflowInputs(IMAGE_PROMPT);
+    const values = initialWorkflowValues(rows);
+    assert.deepEqual(buildWorkflowNodeInfoList(rows, values, {}), []);
 });

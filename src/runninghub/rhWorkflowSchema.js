@@ -89,6 +89,15 @@ export function workflowRowKey(row) {
     return `${text(row?.nodeId)}::${text(row?.fieldName)}`;
 }
 
+/** 图片输入字段（LoadImage 之类）：界面上单独给一个图位，不走参数输入框 */
+export function isWorkflowImageRow(row) {
+    const cls = text(row?.classType).toLowerCase();
+    const field = text(row?.fieldName).toLowerCase();
+    if (!field) return false;
+    if (cls.includes("loadimage") || cls.includes("load image")) return field === "image" || field === "image_file" || field === "filename";
+    return field === "image" && text(row?.fieldType).toUpperCase() === "STRING";
+}
+
 export function coerceWorkflowFieldValue(row, rawValue) {
     const raw = String(rawValue == null ? "" : rawValue);
     if (row?.fieldType === "NUMBER") {
@@ -109,11 +118,13 @@ export function initialWorkflowValues(rows) {
 
 /**
  * 只提交用户改过的字段：未修改的字段交给模板默认值，避免 nodeInfoList 不匹配（803）。
+ * imageValues: { [workflowRowKey]: { fileName } } —— 图位上传后拿到的 RunningHub 文件名。
  */
-export function buildWorkflowNodeInfoList(rows, values) {
+export function buildWorkflowNodeInfoList(rows, values, imageValues) {
     const list = [];
     for (const row of Array.isArray(rows) ? rows : []) {
         if (!row) continue;
+        if (isWorkflowImageRow(row)) continue;
         const key = workflowRowKey(row);
         if (!Object.prototype.hasOwnProperty.call(values || {}, key)) continue;
         const raw = String(values[key] == null ? "" : values[key]);
@@ -122,6 +133,16 @@ export function buildWorkflowNodeInfoList(rows, values) {
             nodeId: text(row.nodeId),
             fieldName: text(row.fieldName),
             fieldValue: coerceWorkflowFieldValue(row, raw),
+        });
+    }
+    for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || !isWorkflowImageRow(row)) continue;
+        const fileName = text(imageValues?.[workflowRowKey(row)]?.fileName);
+        if (!fileName || fileName === text(row.defaultValue)) continue;
+        list.push({
+            nodeId: text(row.nodeId),
+            fieldName: text(row.fieldName),
+            fieldValue: fileName,
         });
     }
     return list;
