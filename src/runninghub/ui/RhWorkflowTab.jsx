@@ -42,6 +42,20 @@ const INSTANCE_TYPES = [
     { id: "ultra", label: "ultra 84G" },
 ];
 
+/** 常用工作流：固定两个，点一下直接读取参数，不用每次手输 ID（名字按工作流内节点推断） */
+const PRESET_WORKFLOWS = [
+    {
+        id: "2127232398504062978",
+        name: "ImageSR 2.0 图像放大",
+        hint: "Kandinsky ImageSR 2.0 · 2x/4x 放大 + 细节创造",
+    },
+    {
+        id: "2119673245753499649",
+        name: "批量放大 · 色彩匹配",
+        hint: "Zip 批量进出 · 整体放大 + 颜色匹配",
+    },
+];
+
 function shortValue(value, max = 40) {
     const text = String(value == null ? "" : value);
     return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -131,7 +145,8 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
         );
     }, [paramRows, filter]);
 
-    const loadSchema = useCallback(async () => {
+    const loadSchema = useCallback(async (targetId) => {
+        const id = String(targetId || workflowIdTrim || "").trim();
         setLoadError("");
         setRunError("");
         setResults([]);
@@ -140,17 +155,17 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
             setLoadError("请先在「RunningHub 账户」卡片里填写 API Key");
             return;
         }
-        if (!workflowIdTrim) {
-            setLoadError("请填写工作流 ID（在 RunningHub 工作流页面导出，或复制地址里的数字）");
+        if (!id) {
+            setLoadError("请填写工作流 ID，或直接点上面的常用工作流");
             return;
         }
         setLoading(true);
         try {
-            const { rows: nextRows } = await fetchRhWorkflowInputs(RH_DEFAULT_BASE_URL, apiKeyTrim, workflowIdTrim);
+            const { rows: nextRows } = await fetchRhWorkflowInputs(RH_DEFAULT_BASE_URL, apiKeyTrim, id);
             setRows(nextRows);
             setValues(initialWorkflowValues(nextRows));
             setImages({});
-            setSchemaFor(workflowIdTrim);
+            setSchemaFor(id);
             const imageCount = nextRows.filter((row) => isWorkflowImageRow(row)).length;
             pushStatus?.(`已读取 ${nextRows.length - imageCount} 个参数${imageCount ? `、${imageCount} 个图位` : ""}`, 3000);
         } catch (error) {
@@ -164,9 +179,23 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
         }
     }, [apiKeyTrim, workflowIdTrim, pushStatus]);
 
+    const loadPreset = useCallback((preset) => {
+        setWorkflowId(preset.id);
+        void loadSchema(preset.id);
+    }, [loadSchema, setWorkflowId]);
+
     const updateValue = useCallback((row, nextValue) => {
         setValues((prev) => ({ ...prev, [workflowRowKey(row)]: nextValue }));
     }, []);
+
+    /** 打开子页时自动把上次用的工作流参数读出来，省得每次手点 */
+    const autoLoadedRef = useRef(false);
+    useEffect(() => {
+        if (autoLoadedRef.current) return;
+        if (!active || !apiKeyTrim || !workflowIdTrim || loading) return;
+        autoLoadedRef.current = true;
+        void loadSchema();
+    }, [active, apiKeyTrim, workflowIdTrim, loading, loadSchema]);
 
     const resetValues = useCallback(() => {
         setValues(initialWorkflowValues(rows));
@@ -450,9 +479,27 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                 title="RH 工作流"
                 defaultOpen
             >
+                <div className="comfy-rh-wf-presets">
+                    {PRESET_WORKFLOWS.map((preset) => {
+                        const activePreset = workflowIdTrim === preset.id;
+                        return (
+                            <button
+                                key={preset.id}
+                                type="button"
+                                className={`comfy-rh-wf-preset${activePreset ? " is-active" : ""}`}
+                                onClick={() => loadPreset(preset)}
+                                disabled={loading || running}
+                                title={preset.hint}
+                            >
+                                <span className="comfy-rh-wf-preset-name">{preset.name}</span>
+                                <span className="comfy-rh-wf-preset-hint">{activePreset && schemaLoaded ? "已在用 · 点一下重新读取" : preset.hint}</span>
+                            </button>
+                        );
+                    })}
+                </div>
                 <div className="comfy-rh-wf-head">
                     <label className="comfy-rh-wf-label" htmlFor="rh-workflow-id">工作流 ID</label>
-                    <button type="button" className="comfy-rh-key-btn" onClick={loadSchema} disabled={loading}>
+                    <button type="button" className="comfy-rh-key-btn" onClick={() => loadSchema()} disabled={loading}>
                         {loading ? "读取中…" : schemaLoaded ? "重新读取" : "读取参数"}
                     </button>
                 </div>
@@ -460,12 +507,12 @@ export function RhWorkflowTab({ active = true, sharedSettings = {} }) {
                     id="rh-workflow-id"
                     className="comfy-rh-key-input comfy-rh-wf-id"
                     value={workflowId}
-                    placeholder="例如 1904136902449209346"
+                    placeholder="选上面常用的，或手填工作流 ID"
                     onChange={(event) => setWorkflowId(event.target.value.trim())}
                 />
                 {loadError && <p className="comfy-rh-hint is-error">{loadError}</p>}
                 {!schemaLoaded && !loadError && (
-                    <p className="comfy-rh-hint">在 RunningHub 工作流页面复制工作流 ID，读取后可改参数、放图并直接运行。</p>
+                    <p className="comfy-rh-hint">点上面两个常用工作流就能直接读参数、放图、运行；其它工作流填 ID 后点「读取参数」。</p>
                 )}
 
                 <div className="comfy-rh-wf-options">

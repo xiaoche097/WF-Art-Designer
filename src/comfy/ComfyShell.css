@@ -707,6 +707,59 @@
     padding: 0 10px;
 }
 
+.comfy-rh-wf-presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.comfy-rh-wf-preset {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.comfy-rh-wf-preset:hover:not(:disabled) {
+    border-color: rgba(127, 169, 255, 0.45);
+    background: rgba(127, 169, 255, 0.1);
+}
+
+.comfy-rh-wf-preset.is-active {
+    border-color: rgba(127, 169, 255, 0.6);
+    background: rgba(127, 169, 255, 0.14);
+}
+
+.comfy-rh-wf-preset:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.comfy-rh-wf-preset-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.comfy-rh-wf-preset-hint {
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .comfy-rh-wf-url {
     min-width: 0;
     overflow: hidden;
