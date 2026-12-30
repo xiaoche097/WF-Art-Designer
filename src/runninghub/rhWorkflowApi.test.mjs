@@ -4,6 +4,7 @@ import {
     buildSubmitBody,
     buildWorkflowNodeInfoList,
     coerceWorkflowFieldValue,
+    describeWorkflowTaskFailure,
     extractWorkflowResultUrls,
     flattenWorkflowInputs,
     initialWorkflowValues,
@@ -17,6 +18,26 @@ const PROMPT = {
     6: { class_type: "CLIPTextEncode", inputs: { text: "a girl", clip: ["4", 1] } },
     9: { class_type: "SaveImage", inputs: { filename_prefix: "ComfyUI" } },
 };
+
+test("describeWorkflowTaskFailure 优先给出 failedReason 的节点与异常", () => {
+    const detail = describeWorkflowTaskFailure({
+        errorCode: "805",
+        errorMessage: "工作流运行失败",
+        failedReason: {
+            node_id: "998",
+            node_name: "ImageScaleToTotalPixelsX",
+            exception_type: "prompt_outputs_failed_validation",
+            exception_message: "Required input is missing",
+        },
+    });
+    assert.equal(detail, "节点 #998 ImageScaleToTotalPixelsX · Required input is missing");
+});
+
+test("describeWorkflowTaskFailure 没有 failedReason 时退回 errorMessage / errorCode", () => {
+    assert.equal(describeWorkflowTaskFailure({ errorMessage: "工作流运行失败" }), "工作流运行失败");
+    assert.equal(describeWorkflowTaskFailure({ errorCode: "433" }), "433");
+    assert.equal(describeWorkflowTaskFailure(null), "");
+});
 
 test("parseWorkflowPrompt 支持字符串、prompt 字段与 data 包裹", () => {
     assert.deepEqual(parseWorkflowPrompt({ prompt: JSON.stringify(PROMPT) }), PROMPT);

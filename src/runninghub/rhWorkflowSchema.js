@@ -176,6 +176,28 @@ function collectUrls(value, bag) {
     }
 }
 
+/**
+ * 把查询结果里的失败信息翻成人话：优先用 failedReason 里的节点与异常，其次 errorMessage / errorCode。
+ * RH 的 errorMessage 常年只有「工作流运行失败」，真正原因在 failedReason（node_name / exception_message）。
+ */
+export function describeWorkflowTaskFailure(result) {
+    const source = result !== null && typeof result === "object" && !Array.isArray(result) ? result : null;
+    if (!source) return "";
+    const reason = source.failedReason !== null && typeof source.failedReason === "object" && !Array.isArray(source.failedReason)
+        ? source.failedReason
+        : {};
+    const pick = (value) => (value == null ? "" : String(value).trim());
+    const nodeName = pick(reason.node_name) || pick(reason.nodeName);
+    const nodeId = pick(reason.node_id) || pick(reason.nodeId);
+    const exceptionMessage = pick(reason.exception_message) || pick(reason.exceptionMessage);
+    const parts = [];
+    if (nodeName || nodeId) parts.push(`节点 ${nodeId ? `#${nodeId} ` : ""}${nodeName}`.trim());
+    if (exceptionMessage) parts.push(exceptionMessage);
+    const detail = parts.join(" · ");
+    if (detail) return detail;
+    return pick(source.errorMessage) || pick(source.promptTips) || pick(source.errorCode);
+}
+
 export function extractWorkflowResultUrls(results) {
     const bag = [];
     collectUrls(results, bag);

@@ -232,6 +232,7 @@ export async function rhQueryTaskResultV2(baseUrl, apiKey, taskIdValue, opts = {
         errorCode: field(resultSource, "errorCode"),
         errorMessage: field(resultSource, "errorMessage"),
         promptTips: field(resultSource, "promptTips"),
+        failedReason: record(resultSource.failedReason),
         results: Array.isArray(resultSource.results) ? resultSource.results : resultSource.results == null ? null : [],
         raw,
     };

@@ -100,6 +100,12 @@ export async function rhSubmitWorkflowRun(baseUrl, apiKey, payload, opts = {}) {
     return { taskId, env, raw: response.json };
 }
 
+/**
+ * 把查询结果里的失败信息翻成人话：优先用 failedReason 里的节点与异常，其次 errorCode / errorMessage。
+ * RH 的 errorMessage 常年只有「工作流运行失败」，真正原因在 failedReason（node_name / exception_message）。
+ */
+export { describeWorkflowTaskFailure } from "./rhWorkflowSchema.js";
+
 async function fetchResultUrls(baseUrl, apiKey, taskId, opts = {}) {
     for (let round = 0; round < 6; round++) {
         const result = await rhQueryTaskResultV2(baseUrl, apiKey, taskId, { timeoutMs: opts.timeoutMs || 20000 });
@@ -155,13 +161,16 @@ export async function runRhWorkflowAndWait(baseUrl, apiKey, payload, opts = {}) 
         }
         if (statusStr === "FAILED") {
             let detail = "";
+            let errorCode = "";
             try {
                 const result = await rhQueryTaskResultV2(baseUrl, apiKey, taskId, { timeoutMs: 15000 });
-                detail = text(result?.errorMessage) || text(result?.errorCode) || text(result?.promptTips);
+                detail = describeWorkflowTaskFailure(result);
+                errorCode = text(result?.errorCode);
             } catch {
                 /* 失败详情取不到就只报状态 */
             }
-            return { success: false, taskId, fileUrls: [], message: `任务失败${detail ? `：${detail}` : ""}` };
+            const codeText = errorCode && !detail.includes(errorCode) ? `（${errorCode}）` : "";
+            return { success: false, taskId, fileUrls: [], message: `任务失败${detail ? `：${detail}${codeText}` : codeText ? ` ${errorCode}` : ""}` };
         }
         onProgress(statusStr ? `运行中（${statusStr}）` : "运行中…", 0);
     }
