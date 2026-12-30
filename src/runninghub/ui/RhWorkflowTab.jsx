@@ -42,17 +42,17 @@ const INSTANCE_TYPES = [
     { id: "ultra", label: "ultra 84G" },
 ];
 
-/** 常用工作流：固定两个，点一下直接读取参数，不用每次手输 ID（名字按工作流内节点推断） */
+/** 常用工作流：固定两个，点一下直接读取参数，不用每次手输 ID（名字取 RunningHub 工作流列表里的真实名称） */
 const PRESET_WORKFLOWS = [
     {
         id: "2127232398504062978",
-        name: "ImageSR 2.0 图像放大",
-        hint: "Kandinsky ImageSR 2.0 · 2x/4x 放大 + 细节创造",
+        name: "KandinSky SR 2.0 极速图片高清放大｜4倍放大",
+        hint: "7 个节点 · 4 倍高清放大",
     },
     {
         id: "2119673245753499649",
-        name: "批量放大 · 色彩匹配",
-        hint: "Zip 批量进出 · 整体放大 + 颜色匹配",
+        name: "flux2-klein-TTP分块-胶片级高清修复放大-640",
+        hint: "38 个节点 · 胶片级修复放大",
     },
 ];
 

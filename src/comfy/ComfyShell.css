@@ -746,10 +746,14 @@
 }
 
 .comfy-rh-wf-preset-name {
+    display: -webkit-box;
     overflow: hidden;
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.35;
+    white-space: normal;
+    word-break: break-all;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .comfy-rh-wf-preset-hint {
