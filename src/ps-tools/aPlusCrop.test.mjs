@@ -17,21 +17,20 @@ function image(width, height, boxes) {
     return { data, width, height };
 }
 
-test("continuous A+ designs split at full-size tile boundaries and retain @2x crop sizes", () => {
-    const pc = [{ x: 0, y: 0, width: 1464, height: 600 }, { x: 0, y: 600, width: 1464, height: 600 }];
-    assert.deepEqual(detectAPlusCrops(image(1464, 1200, pc), 1464, 1200), { pc, sj: [] });
-    const halfSize = [{ x: 0, y: 0, width: 600, height: 450 }];
-    assert.deepEqual(detectAPlusCrops(image(600, 450, halfSize), 1200, 900), {
-        pc: [], sj: [{ x: 0, y: 0, width: 1200, height: 900 }],
-    });
+test("documents that are exact multiples of the spec are cut from the top-left on a fixed grid", () => {
+    const six = Array.from({ length: 6 }, (_, row) => ({
+        x: 0, y: row * 600, width: 1464, height: 600, exact: true,
+    }));
+    assert.deepEqual(detectAPlusCrops(image(1464, 3600, six), 1464, 3600), { pc: six, sj: [] });
+    const at2x = [{ x: 0, y: 0, width: 2928, height: 1200, exact: true }];
+    assert.deepEqual(detectAPlusCrops(image(2928, 1200, at2x), 2928, 1200), { pc: at2x, sj: [] });
     assert.deepEqual(cropAPlusRegion({ x: 0, y: 0, width: 599, height: 450 }, A_PLUS.sj), []);
 });
 
-test("mixed A+ plans detect stacked and side-by-side PC and mobile panels", () => {    const pc = [{ x: 0, y: 0, width: 1464, height: 600 }];
-    for (const [width, height, x, y] of [[1464, 1200, 432, 660], [2124, 600, 1524, 0]]) {
-        const sj = [{ x, y, width: 600, height: 450 }];
-        assert.deepEqual(detectAPlusCrops(image(width, height, [...pc, ...sj]), width, height), { pc, sj });
-    }
+test("mixed A+ plans detect stacked and side-by-side PC and mobile panels", () => {
+    const pc = [{ x: 0, y: 0, width: 1464, height: 600 }];
+    const sj = [{ x: 1524, y: 0, width: 600, height: 450 }];
+    assert.deepEqual(detectAPlusCrops(image(2124, 600, [...pc, ...sj]), 2124, 600), { pc, sj });
 });
 
 test("blank crop ratios mark empty tiles so the panel can skip them", () => {

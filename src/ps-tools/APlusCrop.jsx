@@ -60,7 +60,7 @@ export function APlusCrop({ connected }) {
     const [skipBlank, setSkipBlank] = useState(true);
     const target = A_PLUS[mode];
     const rawCrops = manual[mode] ?? source?.plans[mode] ?? [];
-    const crops = skipBlank ? rawCrops.filter(crop => (crop.blank ?? 0) < .88) : rawCrops;
+    const crops = skipBlank ? rawCrops.filter(crop => crop.exact || (crop.blank ?? 0) < .88) : rawCrops;
     const skippedBlank = rawCrops.length - crops.length;
 
     async function loadSource() {
@@ -145,7 +145,7 @@ export function APlusCrop({ connected }) {
                 </button>)}
             </div>}
             {source && target && <>
-                <p>{crops.length} 张{skippedBlank > 0 ? ` · 已跳过 ${skippedBlank} 张空白图` : ""}</p>
+                <p>{crops.length} 张{skippedBlank > 0 ? ` · 已跳过 ${skippedBlank} 张空白图` : ""}{crops.some(crop => crop.exact) ? " · 按文档尺寸等分" : ""}</p>
                 <label className="wfa-aplus-blank">
                     <input type="checkbox" checked={skipBlank} onChange={event => setSkipBlank(event.target.checked)} />
                     跳过整张纯白/纯背景的空图

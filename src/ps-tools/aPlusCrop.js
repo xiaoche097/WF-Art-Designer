@@ -71,6 +71,25 @@ function isBackground(frame, x, y, color) {
     return true;
 }
 
+/** 文档尺寸正好是规格的整数倍时，直接按文档左上角为原点等分，不去猜内容边界 */
+export function gridAPlusCrops(width, height, target) {
+    for (const scale of [4, 3, 2, 1]) {
+        const tileWidth = target.width * scale;
+        const tileHeight = target.height * scale;
+        if (width % tileWidth > 2 || height % tileHeight > 2) continue;
+        const columns = Math.floor(width / tileWidth);
+        const rows = Math.floor(height / tileHeight);
+        if (rows < 1 || columns < 1) continue;
+        return Array.from({ length: columns * rows }, (_, index) => ({
+            x: (index % columns) * tileWidth,
+            y: Math.floor(index / columns) * tileHeight,
+            width: tileWidth,
+            height: tileHeight,
+        }));
+    }
+    return null;
+}
+
 export function cropAPlusRegion(box, target, anchor = "center") {
     const ratio = Math.round(box.width / target.width);
     const scale = ratio >= 2 && ratio <= 4 && Math.abs(box.width - target.width * ratio) <= 4 &&
@@ -98,6 +117,11 @@ function classifyBox(box) {
 }
 
 export function detectAPlusCrops(frame, width, height) {
+    const exact = {};
+    for (const [mode, target] of Object.entries(A_PLUS)) {
+        const crops = gridAPlusCrops(width, height, target);
+        if (crops) exact[mode] = crops.map(crop => ({ ...crop, exact: true }));
+    }
     const sw = width / frame.width, sh = height / frame.height;
     const candidates = new Map();
     function add(color, priority) {
@@ -163,6 +187,6 @@ export function detectAPlusCrops(frame, width, height) {
         }
     }
     if (!best.length && initial) best = [initial];
-    return Object.fromEntries(Object.keys(A_PLUS).map(mode => [mode,
-        best.filter(panel => panel.mode === mode).flatMap(panel => panel.crops).sort((a, b) => a.y - b.y || a.x - b.x)]));
+    return Object.fromEntries(Object.keys(A_PLUS).map(mode => [mode, exact[mode] || best
+        .filter(panel => panel.mode === mode).flatMap(panel => panel.crops).sort((a, b) => a.y - b.y || a.x - b.x)]));
 }
