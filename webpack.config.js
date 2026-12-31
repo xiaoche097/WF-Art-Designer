@@ -9,6 +9,9 @@ const cliMode = process.argv.find((arg) => arg.startsWith("--mode="))?.split("="
 const isProduction = process.env.NODE_ENV === "production" || cliMode === "production";
 const devtool = isProduction ? false : "source-map";
 
+const TerserPlugin = require("terser-webpack-plugin");
+const minifyConfig = isProduction ? { minimize: true, minimizer: [new TerserPlugin({ parallel: false })] } : {};
+
 const commonRules = [
     { test: /SKILL\.md$/, type: "asset/source" },
     {
@@ -80,6 +83,7 @@ const hostConfig = {
         filename: "host.js",
     },
     devtool,
+    optimization: minifyConfig,
     externals: {
         uxp: "commonjs2 uxp",
         photoshop: "commonjs2 photoshop",
@@ -109,6 +113,7 @@ const appConfig = {
         filename: "[name].js",
     },
     devtool,
+    optimization: minifyConfig,
     resolve: {
         extensions: [".js", ".jsx"],
         alias: {

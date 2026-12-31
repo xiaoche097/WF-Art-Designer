@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>WF美工助手 2.4.71 教学视频</title>
+<style>
+  @page { size: 1920px 1080px; margin: 0; }
+  html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; background: #06090f; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; color: #e8eeff; }
+  .slide { position: absolute; inset: 0; overflow: hidden; display: none; }
+  .slide.show { display: block; }
+  .bg { position: absolute; inset: 0; background:
+      radial-gradient(900px 600px at 12% 6%, rgba(97,130,219,.24), transparent 62%),
+      radial-gradient(1100px 700px at 88% 96%, rgba(168,188,255,.16), transparent 60%),
+      linear-gradient(160deg, #080c16 0%, #0a1020 46%, #06090f 100%); }
+  .grid { position: absolute; inset: 0; opacity: .5; background-image:
+      linear-gradient(rgba(168,188,255,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(168,188,255,.05) 1px, transparent 1px);
+      background-size: 64px 64px; }
+  .brand { position: absolute; left: 96px; top: 58px; display: flex; align-items: center; gap: 14px; z-index: 5; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, #6182db, #a8bcff); display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #08101f; letter-spacing: .5px; }
+  .brand-text { font-size: 17px; color: #b9c7ea; letter-spacing: .4px; }
+  .brand-text b { color: #eaf1ff; font-weight: 700; }
+  .meta { position: absolute; right: 96px; top: 62px; font-size: 15px; color: #8fa1c8; letter-spacing: .5px; z-index: 5; }
+  .left { position: absolute; left: 96px; top: 226px; width: 566px; }
+  .kicker { font-size: 15px; letter-spacing: 2.4px; color: #a8bcff; text-transform: uppercase; }
+  h1 { margin: 16px 0 30px; font-size: 46px; line-height: 1.24; font-weight: 800; letter-spacing: .5px; }
+  h1 em { font-style: normal; color: #a8bcff; }
+  .bullets { display: flex; flex-direction: column; gap: 18px; }
+  .b { display: flex; gap: 14px; align-items: flex-start; }
+  .dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 9px; border-radius: 50%; background: linear-gradient(135deg,#6182db,#a8bcff); box-shadow: 0 0 12px rgba(129,160,235,.65); }
+  .b p { margin: 0; font-size: 21px; line-height: 1.55; color: #ccd8f3; }
+  .b p b { color: #ffffff; }
+  .shot { position: absolute; right: 92px; top: 118px; width: 1140px; height: 846px; border-radius: 24px; background: linear-gradient(180deg, rgba(20,30,48,.96), rgba(9,14,24,.96)); border: 1px solid rgba(168,188,255,.2); box-shadow: 0 34px 90px rgba(2,6,14,.72), inset 0 1px 0 rgba(255,255,255,.05); display: flex; align-items: center; justify-content: center; padding: 22px; box-sizing: border-box; }
+  .shot img { max-width: 100%; max-height: 100%; border-radius: 14px; display: block; }
+  .shot::before { content: ""; position: absolute; inset: -1px; border-radius: 24px; background: linear-gradient(135deg, rgba(97,130,219,.22), transparent 42%, rgba(168,188,255,.16)); pointer-events: none; }
+  .cover .left { top: 250px; width: 720px; }
+  .cover h1 { font-size: 76px; margin: 18px 0 26px; }
+  .cover .sub { font-size: 24px; color: #b5c4e8; line-height: 1.7; }
+  .cover .tags { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 12px; width: 640px; }
+  .tag { font-size: 17px; padding: 9px 16px; border-radius: 999px; color: #d8e2fb; background: rgba(97,130,219,.16); border: 1px solid rgba(168,188,255,.28); }
+  .thumb { position: absolute; object-fit: cover; object-position: top center; border-radius: 18px; border: 1px solid rgba(168,188,255,.22); box-shadow: 0 26px 70px rgba(2,6,14,.7); }
+  .t1 { right: 168px; top: 150px; width: 430px; }
+  .t2 { right: 520px; top: 330px; width: 400px; }
+  .t3 { right: 120px; top: 430px; width: 380px; }
+  .end .left { top: 240px; }
+  .end .grid-lines { margin-top: 26px; display: grid; gap: 14px; }
+  .rowline { display: flex; gap: 14px; font-size: 20px; color: #c8d5f1; }
+  .rowline span:first-child { color: #8fa1c8; width: 96px; }
+  .foot { position: absolute; left: 96px; bottom: 56px; font-size: 15px; color: #6f81a8; letter-spacing: .6px; }
+</style>
+</head>
+<body>
+
+<!-- 01 封面 -->
+<div class="slide cover show" data-i="1">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · Photoshop UXP 插件</div></div>
+  <div class="meta">v2.4.71 · 2026-12-24</div>
+  <div class="left">
+    <div class="kicker">界面教学 · 新版工作区</div>
+    <h1>2.4.71<br/>新版界面教学</h1>
+    <div class="sub">六个工作区一屏直达，尺码表与 ERP 取码在插件内完成，<br/>生成结果可放大、可一键置入 PS。</div>
+    <div class="tags">
+      <div class="tag">ComfyUI</div><div class="tag">织影</div><div class="tag">PS 工具</div>
+      <div class="tag">创意中心</div><div class="tag">提效工具</div><div class="tag">设置</div>
+    </div>
+  </div>
+  <img class="thumb t1" src="assets/01-comfy.png" />
+  <img class="thumb t2" src="assets/07-sizecart.png" />
+  <img class="thumb t3" src="assets/02-interaction.png" />
+  <div class="foot">WF美工助手 · 内部教学片</div>
+</div>
+
+<!-- 02 总览 -->
+<div class="slide" data-i="2">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">01 / 工作区总览</div>
+  <div class="left">
+    <div class="kicker">01 · 工作区总览</div>
+    <h1>顶部六个工作区，<br/>一屏直达</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p><b>ComfyUI</b>：跑本地或内网工作流</p></div>
+      <div class="b"><div class="dot"></div><p><b>织影</b>：参考图加提示词直接出图</p></div>
+      <div class="b"><div class="dot"></div><p><b>PS 工具</b>：批量导出、盖印与脚本</p></div>
+      <div class="b"><div class="dot"></div><p><b>创意中心</b>：套图分镜、花型与模特</p></div>
+      <div class="b"><div class="dot"></div><p><b>提效工具</b>：批量调色、衣物美化、尺码表</p></div>
+      <div class="b"><div class="dot"></div><p><b>设置</b>：插件版本与更新来源</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/01-comfy.png" /></div>
+</div>
+
+<!-- 03 ComfyUI -->
+<div class="slide" data-i="3">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">02 / ComfyUI</div>
+  <div class="left">
+    <div class="kicker">02 · ComfyUI</div>
+    <h1>连上工作流<br/>就能开始跑</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>填 ComfyUI 地址，点<b>「连接」</b></p></div>
+      <div class="b"><div class="dot"></div><p>选工作流后，页面按<b>捕获图像 / 参数设置 / 任务队列</b>三段排布</p></div>
+      <div class="b"><div class="dot"></div><p>点<b>「开始运行」</b>，任务进入队列可看进度</p></div>
+      <div class="b"><div class="dot"></div><p>需要多跑几张时用 <b>×3 / ×6 / ×9</b></p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/01-comfy.png" /></div>
+</div>
+
+<!-- 04 织影 -->
+<div class="slide" data-i="4">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">03 / 织影</div>
+  <div class="left">
+    <div class="kicker">03 · 织影出图</div>
+    <h1>参考图加提示词<br/>直接出图</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>模型走<b>织影桥</b>，默认 Nano Banana 3</p></div>
+      <div class="b"><div class="dot"></div><p>参考图最多 <b>9 张</b>，套装可拆成多张分别喂</p></div>
+      <div class="b"><div class="dot"></div><p>分辨率默认 <b>2K</b>，宽高比、生成数量、背景可选</p></div>
+      <div class="b"><div class="dot"></div><p>点 LENGTH / BUST 这些部位词，直接插进提示词</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/03-banana.png" /></div>
+</div>
+
+<!-- 05 PS 工具 -->
+<div class="slide" data-i="5">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">04 / PS 工具</div>
+  <div class="left">
+    <div class="kicker">04 · PS 工具</div>
+    <h1>批量导出与<br/>自动化脚本</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>先在图层或组里选中，再点<b>批量导出</b></p></div>
+      <div class="b"><div class="dot"></div><p><b>白底检验</b>用 RGB 曲线挑出偏灰、偏色区域</p></div>
+      <div class="b"><div class="dot"></div><p><b>批量盖印</b>逐组生成盖印层，原组自动隐藏</p></div>
+      <div class="b"><div class="dot"></div><p><b>调色后缀替换</b>、<b>按列表重命名</b>一键批处理</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/04-pstools.png" /></div>
+</div>
+
+<!-- 06 创意中心 -->
+<div class="slide" data-i="6">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">05 / 创意中心</div>
+  <div class="left">
+    <div class="kicker">05 · 创意中心</div>
+    <h1>套图从分镜<br/>做到审核导出</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>套图 / 花型 / 模特 / 素材库 / 提示词库五个入口</p></div>
+      <div class="b"><div class="dot"></div><p>先建项目，填商品名称与<b>已知商品事实</b></p></div>
+      <div class="b"><div class="dot"></div><p>套图分镜 → 套图反推 → <b>审核导出</b></p></div>
+      <div class="b"><div class="dot"></div><p>花型支持<b>智能条纹与波点重构</b></p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/05-creative.png" /></div>
+</div>
+
+<!-- 07 批量调色 -->
+<div class="slide" data-i="7">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">06 / 提效工具</div>
+  <div class="left">
+    <div class="kicker">06 · 提效工具</div>
+    <h1>批量调色：<br/>一次处理多个 SKU</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>提效工具里五个工具：批量调色 / 成片质检 / 衣物美化 / 自动推边 / 尺码表</p></div>
+      <div class="b"><div class="dot"></div><p>批量调色先<b>扫描 Photoshop 文档</b>，取蒙版组与 SKU</p></div>
+      <div class="b"><div class="dot"></div><p>再批量加入 PNG / JPG / WebP 参考图，一次最多 40 张</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/06-retouch.png" /></div>
+</div>
+
+<!-- 08 尺码表 单图/多图 -->
+<div class="slide" data-i="8">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">07 / 尺码表生成</div>
+  <div class="left">
+    <div class="kicker">07 · 尺码表生成</div>
+    <h1>单图与多图参考<br/>套装也能拆</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p><b>单图</b>：一张底图直接生成</p></div>
+      <div class="b"><div class="dot"></div><p><b>多图</b>：套装拆成上衣、裤子分别喂参考</p></div>
+      <div class="b"><div class="dot"></div><p>参考格最多 <b>9 个</b>，点格子或拖图都能填</p></div>
+      <div class="b"><div class="dot"></div><p>换底图、删格子都在卡片内完成，不用重开面板</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/07-sizecart.png" /></div>
+</div>
+
+<!-- 09 ERP 取码 -->
+<div class="slide" data-i="9">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">08 / ERP 取码</div>
+  <div class="left">
+    <div class="kicker">08 · ERP 取码</div>
+    <h1>扫一次码，<br/>尺码自动填表</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>输入款号，点<b>「从 ERP 取码」</b></p></div>
+      <div class="b"><div class="dot"></div><p>浏览器扫码登录后，回面板点<b>「② 我已扫码，同步登录态」</b></p></div>
+      <div class="b"><div class="dot"></div><p>CM 自动换算英寸填进 SIZE CHART</p></div>
+      <div class="b"><div class="dot"></div><p>点表头切测量部位，<b>灰色列不导出</b></p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/08-sizecart-multi.png" /></div>
+</div>
+
+<!-- 10 生成结果 -->
+<div class="slide" data-i="10">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">09 / 生成结果</div>
+  <div class="left">
+    <div class="kicker">09 · 生成结果</div>
+    <h1>结果留在面板里，<br/>点一下就进 PS</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>生成完成后，结果缩略图列在面板<b>下方</b></p></div>
+      <div class="b"><div class="dot"></div><p>点缩略图<b>放大查看</b>，双击同样放大</p></div>
+      <div class="b"><div class="dot"></div><p><b>「置入 PS」</b>把选中的结果放进当前文档</p></div>
+      <div class="b"><div class="dot"></div><p>Ctrl+V 粘贴、拖拽图片进来也能直接生成</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/07-sizecart.png" /></div>
+</div>
+
+<!-- 11 交互开关 -->
+<div class="slide" data-i="11">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">10 / 交互设置</div>
+  <div class="left">
+    <div class="kicker">10 · 交互设置</div>
+    <h1>不想用的能力<br/>都能自己关</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>ComfyUI 页右上角齿轮进<b>交互</b>设置</p></div>
+      <div class="b"><div class="dot"></div><p>「生成结果」分组四个开关：<b>结果显示 / 点击放大 / 置入 PS / 粘贴拖拽</b></p></div>
+      <div class="b"><div class="dot"></div><p>同页还有上传长边、自动回传、回图缓存与音效</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/02-interaction.png" /></div>
+</div>
+
+<!-- 12 更新 -->
+<div class="slide" data-i="12">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">11 / 插件与更新</div>
+  <div class="left">
+    <div class="kicker">11 · 插件与更新</div>
+    <h1>更新优先<br/>走共享盘</h1>
+    <div class="bullets">
+      <div class="b"><div class="dot"></div><p>「检测更新」先扫共享盘 <b>美工助手</b> 目录里的最新版本</p></div>
+      <div class="b"><div class="dot"></div><p>安装包会先复制到本机临时目录再运行，共享盘掉线也不中断</p></div>
+      <div class="b"><div class="dot"></div><p>共享盘连不上才回落 GitHub</p></div>
+      <div class="b"><div class="dot"></div><p><b>「重新安装插件」</b>按当前版本号精确找包</p></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/10-update.png" /></div>
+</div>
+
+<!-- 13 收尾 -->
+<div class="slide end" data-i="13">
+  <div class="bg"></div><div class="grid"></div>
+  <div class="brand"><div class="logo">WF</div><div class="brand-text"><b>WF 美工助手</b> · 2.4.71</div></div>
+  <div class="meta">v2.4.71</div>
+  <div class="left">
+    <div class="kicker">发布信息</div>
+    <h1>2.4.71 已发布</h1>
+    <div class="grid-lines">
+      <div class="rowline"><span>共享盘</span><span>后期部\美工一组\美工助手\2.4.71\exe</span></div>
+      <div class="rowline"><span>GitHub</span><span>xiaoche097/WF-Art-Designer · Release v2.4.71</span></div>
+      <div class="rowline"><span>安装后</span><span>重启 Photoshop 才会加载新版本</span></div>
+    </div>
+  </div>
+  <div class="shot"><img src="assets/07-sizecart.png" /></div>
+</div>
+
+<script>
+  const n = new URLSearchParams(location.search).get('s');
+  if (n) {
+    document.querySelectorAll('.slide').forEach(s => s.classList.remove('show'));
+    const t = document.querySelector('.slide[data-i="' + n + '"]');
+    if (t) t.classList.add('show');
+  }
+</script>
+</body>
+</html>

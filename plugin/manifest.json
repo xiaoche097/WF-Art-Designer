@@ -3,7 +3,7 @@
   "main": "index.html",
   "id": "WfArtAssistant",
   "name": "WF美工助手",
-  "version": "2.5.2",
+  "version": "2.6.16",
   "host": {
     "minVersion": "26.0.0",
     "app": "PS"
@@ -36,15 +36,28 @@
           "path": "icons/icon_24.png",
           "width": 23,
           "height": 23,
-          "scale": [1, 2],
-          "theme": ["darkest", "dark", "medium"]
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
         },
         {
           "path": "icons/icon_24.png",
           "width": 23,
           "height": 23,
-          "scale": [1, 2],
-          "theme": ["lightest", "light"]
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
         }
       ]
     }
@@ -54,17 +67,34 @@
       "path": "icons/icon_24.png",
       "width": 23,
       "height": 23,
-      "scale": [1, 2],
-      "theme": ["darkest", "dark", "medium"],
-      "species": ["pluginList"]
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ],
+      "species": [
+        "pluginList"
+      ]
     },
     {
       "path": "icons/icon_24.png",
       "width": 23,
       "height": 23,
-      "scale": [1, 2],
-      "theme": ["lightest", "light"],
-      "species": ["pluginList"]
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ],
+      "species": [
+        "pluginList"
+      ]
     }
   ],
   "requiredPermissions": {
@@ -74,8 +104,24 @@
       "imagePix": "readAndWrite"
     },
     "launchProcess": {
-      "extensions": [".cmd", ".exe", ".html", ".jpeg", ".jpg", ".png", ".svg", ".url", ".vbs", ".lnk", ""],
-      "schemes": ["https", "http", "file"]
+      "extensions": [
+        ".cmd",
+        ".exe",
+        ".html",
+        ".jpeg",
+        ".jpg",
+        ".png",
+        ".svg",
+        ".url",
+        ".vbs",
+        ".lnk",
+        ""
+      ],
+      "schemes": [
+        "https",
+        "http",
+        "file"
+      ]
     },
     "network": {
       "domains": "all"
@@ -96,9 +142,3 @@
     }
   }
 }
-
-
-
-
-
-

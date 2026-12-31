@@ -4,14 +4,16 @@ import { WorkspaceHeader } from "../components/WorkspaceHeader.jsx";
 import { ClothTool } from "./ClothTool.jsx";
 import { EdgePushTool } from "./EdgePushTool.jsx";
 import { SizeChart } from "./sizeChart/SizeChart.jsx";
+import { TextLayerTool } from "./TextLayerTool.jsx";
 import recolor from "./recolorCore.js";
 import { analyzeUpperGarmentReference, readRecolorSample, referenceFromFile, renderRecolorPreview } from "./recolorImages.js";
 import { rgbaToBase64PNG } from "../utils/imageEncoder.js";
 import "./RetouchShell.css";
 
+const DEFAULT_MODE = "mode5";
 const MODES = [
-    ["mode1", "柔和曲线"],
     ["mode5", "色阶调色"],
+    ["mode1", "柔和曲线"],
     ["mode2", "可选颜色"],
     ["mode3", "渐变映射"],
     ["mode4", "通道混合"],
@@ -180,6 +182,16 @@ function BatchRecolor({ connected }) {
         setReferences(items => items.map(ref => ref.id === id ? { ...ref, ...changes } : ref));
     }
 
+    /* 参考图多的时候逐个点 × 太慢，这里一次性清空整批 */
+    function clearReferences() {
+        const count = references.length;
+        setChoosingCollision(false);
+        setReferences([]);
+        setSelected(null);
+        setPreview(null);
+        notify(`已清理 ${count} 张 SKU 参考图。`);
+    }
+
     function syncSettings() {
         setReferences(items => items.map(ref => ref.enabled ? {
             ...ref, mode: currentMode, strength: currentStrength,
@@ -225,7 +237,7 @@ function BatchRecolor({ connected }) {
                     const image = await referenceFromFile(file);
                     added.push({
                         id: ++nextId.current, image, file, name: (file.name.replace(/\.[^.]+$/, "").trim() || "新 SKU").slice(0, 160),
-                        enabled: true, mode: "mode1", strength: 100, region: null,
+                        enabled: true, mode: DEFAULT_MODE, strength: 100, region: null,
                     });
                 } catch (error) { errors.push(`${file.name}：${error.message}`); }
             }
@@ -320,7 +332,10 @@ function BatchRecolor({ connected }) {
             <section className="wfa-retouch-card">
                 <div className="wfa-retouch-heading">
                     <h2>SKU 参考图</h2>
-                    <span>{references.length} / {LIMIT}</span>
+                    <div className="wfa-retouch-heading-tools">
+                        <span>{references.length} / {LIMIT}</span>
+                        {references.length > 0 && <button type="button" disabled={busy} onClick={clearReferences}>全部清理</button>}
+                    </div>
                 </div>
                 <label className="wfa-retouch-field">批量添加 PNG、JPG 或 WebP
                     <input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={importReferences} disabled={busy || references.length >= LIMIT} />
@@ -461,6 +476,7 @@ export function RetouchShell({ initialTool = "recolor" }) {
             <button type="button" aria-pressed={tool === "cloth"} onClick={() => setTool("cloth")}>修图</button>
             <button type="button" aria-pressed={tool === "edgePush"} onClick={() => setTool("edgePush")}>推边</button>
             <button type="button" aria-pressed={tool === "sizeChart"} onClick={() => setTool("sizeChart")}>尺码表</button>
+            <button type="button" aria-pressed={tool === "textLayer"} onClick={() => setTool("textLayer")}>文本识别</button>
         </nav>
         {!connected && tool !== "cloth" && tool !== "sizeChart" && <p className="wfa-retouch-notice">读取、调整及质检 Photoshop 文档需在插件面板中完成。</p>}
         <div hidden={tool !== "recolor"}><BatchRecolor connected={connected} /></div>
@@ -468,5 +484,6 @@ export function RetouchShell({ initialTool = "recolor" }) {
         <div hidden={tool !== "cloth"}><ClothTool connected={connected} /></div>
         <div hidden={tool !== "sizeChart"}><SizeChart active={tool === "sizeChart"} connected={connected} /></div>
         <div hidden={tool !== "edgePush"}><EdgePushTool connected={connected} /></div>
+        <div hidden={tool !== "textLayer"}><TextLayerTool connected={connected} /></div>
     </div>;
 }

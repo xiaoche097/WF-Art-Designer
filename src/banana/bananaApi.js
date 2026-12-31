@@ -316,8 +316,10 @@ async function runGemini(config, task, images, companion = false) {
 
 async function runOpenAi(config, task, images) {
     const { baseUrl, apiKey } = config;
+    /* 生成数量走 n：同一任务（织影侧一个 batchSize 任务）出多张，而不是拆成多个任务 */
+    const batchCount = Math.max(1, Math.min(8, Math.round(Number(task.batchCount) || 1)));
     const fields = {
-        model: task.model, prompt: task.prompt, ...(isLayerPrompt(task) ? {} : { n: 1 }), ...openAiImageSizeFields(task),
+        model: task.model, prompt: task.prompt, ...(isLayerPrompt(task) ? {} : { n: batchCount }), ...openAiImageSizeFields(task),
         ...(isNanoBanana3(task.model) && ["MINIMAL", "HIGH"].includes(task.thinkingLevel) ?
             { thinking_level: task.thinkingLevel.toLowerCase() } : {}),
         ...(task.background && task.background !== "auto" ? { background: task.background } : {}),

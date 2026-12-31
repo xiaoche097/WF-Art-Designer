@@ -1,7 +1,46 @@
 export const A_PLUS = Object.freeze({
     pc: { title: "A+裁图-PC", width: 1464, height: 600, suffix: "PC" },
-    sj: { title: "A+裁图-SJ", width: 600, height: 450, suffix: "MOBILE" },
+    sj: { title: "A+裁图-SJ", width: 600, height: 450, suffix: "SJ" },
 });
+
+/** 单张裁切框的纯白/纯背景占比，用来剔掉「整张都是空白」的空图 */
+export function cropBlankRatio(frame, crop, sourceWidth, sourceHeight, bgColor = [255, 255, 255], tolerance = 12) {
+    const sx = frame.width / sourceWidth;
+    const sy = frame.height / sourceHeight;
+    const x0 = Math.max(0, Math.floor(crop.x * sx));
+    const y0 = Math.max(0, Math.floor(crop.y * sy));
+    const x1 = Math.min(frame.width, Math.ceil((crop.x + crop.width) * sx));
+    const y1 = Math.min(frame.height, Math.ceil((crop.y + crop.height) * sy));
+    if (x1 <= x0 || y1 <= y0) return 0;
+    let blank = 0;
+    let total = 0;
+    for (let y = y0; y < y1; y += 2) {
+        for (let x = x0; x < x1; x += 2) {
+            total += 1;
+            const offset = (y * frame.width + x) * 4;
+            const alpha = frame.data[offset + 3] / 255;
+            let isBlank = true;
+            for (let c = 0; c < 3; c++) {
+                const value = frame.data[offset + c] * alpha + 255 * (1 - alpha);
+                if (Math.abs(value - bgColor[c]) > tolerance) { isBlank = false; break; }
+            }
+            if (isBlank) blank += 1;
+        }
+    }
+    return total ? blank / total : 0;
+}
+
+/** 给每个裁切框标上空白占比（0–1），供界面决定是否跳过 */
+export function annotateCropBlankRatios(frame, sourceWidth, sourceHeight, plans) {
+    const out = {};
+    for (const [mode, crops] of Object.entries(plans || {})) {
+        out[mode] = (crops || []).map((crop) => ({
+            ...crop,
+            blank: cropBlankRatio(frame, crop, sourceWidth, sourceHeight),
+        }));
+    }
+    return out;
+}
 
 function runs(flags, wanted) {
     const result = [];
@@ -32,6 +71,25 @@ function isBackground(frame, x, y, color) {
     return true;
 }
 
+/** 文档尺寸正好是规格的整数倍时，直接按文档左上角为原点等分，不去猜内容边界 */
+export function gridAPlusCrops(width, height, target) {
+    for (const scale of [4, 3, 2, 1]) {
+        const tileWidth = target.width * scale;
+        const tileHeight = target.height * scale;
+        if (width % tileWidth > 2 || height % tileHeight > 2) continue;
+        const columns = Math.floor(width / tileWidth);
+        const rows = Math.floor(height / tileHeight);
+        if (rows < 1 || columns < 1) continue;
+        return Array.from({ length: columns * rows }, (_, index) => ({
+            x: (index % columns) * tileWidth,
+            y: Math.floor(index / columns) * tileHeight,
+            width: tileWidth,
+            height: tileHeight,
+        }));
+    }
+    return null;
+}
+
 export function cropAPlusRegion(box, target, anchor = "center") {
     const ratio = Math.round(box.width / target.width);
     const scale = ratio >= 2 && ratio <= 4 && Math.abs(box.width - target.width * ratio) <= 4 &&
@@ -59,6 +117,11 @@ function classifyBox(box) {
 }
 
 export function detectAPlusCrops(frame, width, height) {
+    const exact = {};
+    for (const [mode, target] of Object.entries(A_PLUS)) {
+        const crops = gridAPlusCrops(width, height, target);
+        if (crops) exact[mode] = crops.map(crop => ({ ...crop, exact: true }));
+    }
     const sw = width / frame.width, sh = height / frame.height;
     const candidates = new Map();
     function add(color, priority) {
@@ -124,6 +187,6 @@ export function detectAPlusCrops(frame, width, height) {
         }
     }
     if (!best.length && initial) best = [initial];
-    return Object.fromEntries(Object.keys(A_PLUS).map(mode => [mode,
-        best.filter(panel => panel.mode === mode).flatMap(panel => panel.crops).sort((a, b) => a.y - b.y || a.x - b.x)]));
+    return Object.fromEntries(Object.keys(A_PLUS).map(mode => [mode, exact[mode] || best
+        .filter(panel => panel.mode === mode).flatMap(panel => panel.crops).sort((a, b) => a.y - b.y || a.x - b.x)]));
 }

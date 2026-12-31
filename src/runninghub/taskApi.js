@@ -14,6 +14,7 @@ const SUBMIT_BODY_ERROR_PHRASES = Object.freeze([
 ]);
 const ACCOUNT_MONEY_KEYS = Object.freeze(["remainMoney", "balance", "money"]);
 const ACCOUNT_COIN_KEYS = Object.freeze(["remainCoins", "rhCoins", "coins"]);
+const ACCOUNT_POINT_KEYS = Object.freeze(["remainPoint", "remainPoints", "points"]);
 
 function record(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -207,6 +208,9 @@ export async function rhFetchAccountStatus(baseUrl, apiKey, opts = {}) {
         raw: response.json,
         remainMoney: firstNonEmpty(account, ACCOUNT_MONEY_KEYS),
         remainCoins: firstNonEmpty(account, ACCOUNT_COIN_KEYS),
+        remainPoint: firstNonEmpty(account, ACCOUNT_POINT_KEYS),
+        currency: text(account.currency) || "",
+        apiType: text(account.apiType) || "",
     };
 }
 
@@ -228,6 +232,7 @@ export async function rhQueryTaskResultV2(baseUrl, apiKey, taskIdValue, opts = {
         errorCode: field(resultSource, "errorCode"),
         errorMessage: field(resultSource, "errorMessage"),
         promptTips: field(resultSource, "promptTips"),
+        failedReason: record(resultSource.failedReason),
         results: Array.isArray(resultSource.results) ? resultSource.results : resultSource.results == null ? null : [],
         raw,
     };

@@ -74,6 +74,8 @@ import {
 import "../components/WorkPanel/WorkPanel.css";
 import "../components/ImageUpload/ImageUpload.css";
 import "../runninghub/ui/RhWorkPanel.css";
+import { RhCloudTab } from "../runninghub/ui/RhCloudTab.jsx";
+import { RhWorkflowTab } from "../runninghub/ui/RhWorkflowTab.jsx";
 import "./ComfyShell.css";
 
 const uxpStorage = require("uxp").storage;
@@ -952,6 +954,7 @@ export function ComfyShell({
     const { pushStatus } = sharedSettings;
     const { confirmCaptureSelection, warningDialog: squareSelectionWarningDialog } = useSquareSelectionWarning(pushStatus);
     const [currentPage, setCurrentPage] = useState("home");
+    const [comfyTab, setComfyTab] = usePersistedState("comfy_cloud_tab", "local");
     const [comfyBaseUrl, setComfyBaseUrl] = usePersistedState("comfy_base_url", "");
     const [comfyConnected, setComfyConnected] = useState(false);
     const [connecting, setConnecting] = useState(false);
@@ -1628,7 +1631,37 @@ export function ComfyShell({
             {squareSelectionWarningDialog}
             <ComfyTopBar isSettingsOpen={!isHome} connected={state.comfyConnected} onToggleView={() => setCurrentPage((p) => p === "home" ? "settings" : "home")} onRefresh={refreshCloudDataAndDefaults} />
             <div style={{ flex: 1, minHeight: 0, overflow: "visible", display: isHome ? "flex" : "none", flexDirection: "column", background: "transparent" }}>
-                <ComfyHome state={state} actions={actions} />
+                <div className="comfy-subtabs" role="tablist" aria-label="ComfyUI 子页切换">
+                    <button type="button" role="tab" aria-selected={comfyTab === "local"}
+                        className={`comfy-subtab${comfyTab === "local" ? " is-active" : ""}`}
+                        onClick={() => setComfyTab("local")}>本地 ComfyUI</button>
+                    <button type="button" role="tab" aria-selected={comfyTab === "rh"}
+                        className={`comfy-subtab${comfyTab === "rh" ? " is-active" : ""}`}
+                        onClick={() => setComfyTab("rh")}>RH 云端</button>
+                    <button type="button" role="tab" aria-selected={comfyTab === "rhw"}
+                        className={`comfy-subtab${comfyTab === "rhw" ? " is-active" : ""}`}
+                        onClick={() => setComfyTab("rhw")}>RH 工作流</button>
+                </div>
+                <div style={{ display: comfyTab === "local" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column", background: "transparent" }}>
+                    <ComfyHome state={state} actions={actions} />
+                </div>
+                <div style={{ display: comfyTab === "rh" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column", background: "transparent" }}>
+                    <RhCloudTab
+                        active={isHome && comfyTab === "rh" && activeProduct === "comfy"}
+                        sharedSettings={sharedSettings}
+                        onRunsChange={onRunsChange}
+                        sharedTaskRuns={sharedTaskRuns}
+                        onDismissSharedRun={onDismissSharedRun}
+                        onRetrySharedPlace={onRetrySharedPlace}
+                        onRegisterTaskActions={onRegisterTaskActions}
+                    />
+                </div>
+                <div style={{ display: comfyTab === "rhw" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column", background: "transparent" }}>
+                    <RhWorkflowTab
+                        active={isHome && comfyTab === "rhw" && activeProduct === "comfy"}
+                        sharedSettings={sharedSettings}
+                    />
+                </div>
             </div>
             <div style={{ flex: 1, minHeight: 0, overflow: "visible", display: isHome ? "none" : "block", background: "transparent" }}>
                 <ComfySettings props={sharedSettings} />

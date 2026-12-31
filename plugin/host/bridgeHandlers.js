@@ -5,6 +5,7 @@ import { withReturnDocument } from "./returnDocument.js";
 import retouchHost from "./retouch/retouchHost.js";
 import edgePushHost from "./retouch/edgePushHost.js";
 import edgePushNormalHost from "./retouch/edgePushNormalHost.js";
+import textLayerHost from "./retouch/textLayerHost.js";
 import clothHost from "./retouch/clothHost.js";
 import { runPsScript } from "./psScripts.js";
 import batchExportHost from "./batchExportHost.js";
@@ -14,6 +15,10 @@ import { pluginInstallerUrl } from "../../src/utils/pluginReleases.js";
 import { decodeDuckImageBytes } from "./duckLocalDecoder.js";
 import { Jimp, JimpMime } from "jimp";
 import { PLUGIN_HTTP_USER_AGENT_RH, PLUGIN_VERSION } from "../../src/pluginMeta.js";
+import { runAiAppAndWaitInHost } from "./runninghubAiAppRunnerHost.js";
+import * as rhHostHttp from "./runninghubHostHttp.js";
+import { RH_PATH } from "../../src/runninghub/constants.js";
+import { extractDownloadUrlFromData } from "../../src/runninghub/rhUploadResponseParse.js";
 import { isFullCanvasSelBounds } from "./placeQuadraticLayerMask.js";
 import {
     finalizePlaceWithOptionalEdgeFeather,
@@ -1337,6 +1342,80 @@ function wfArtAssistantBytesFromBase64Payload(payload) {
     return bytes;
 }
 
+/** RunningHub 云端应用：按 WebView 请求 id 取消正在等待的任务 */
+const _rhAiAppAbortByRequestId = new Map();
+
+async function wfArtAssistantRunAiAppBridgeJob(payload, requestId, sendToWebview) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (controller) _rhAiAppAbortByRequestId.set(requestId, controller);
+    try {
+        return await runAiAppAndWaitInHost(payload && typeof payload === "object" ? payload : {}, requestId, sendToWebview, controller?.signal);
+    } finally {
+        _rhAiAppAbortByRequestId.delete(requestId);
+    }
+}
+
+function wfArtAssistantCancelAiAppBridgeJob(requestId) {
+    const controller = _rhAiAppAbortByRequestId.get(requestId);
+    if (controller) controller.abort();
+    return { ok: true };
+}
+
+function wfArtAssistantUploadFetchError(error, timeoutMs) {
+    const aborted = error?.name === "AbortError";
+    return {
+        ok: false,
+        status: 0,
+        ...(aborted ? { code: "RH_UPLOAD_TIMEOUT" } : {}),
+        message: aborted ? `上传超时（${Math.round(timeoutMs / 1000)}秒）` : error?.message || String(error),
+    };
+}
+
+async function wfArtAssistantParseUploadBinaryResponse(response) {
+    const bodyText = await response.text().catch(() => "");
+    if (!response.ok) return { ok: false, status: response.status, message: response.statusText || "" };
+    let envelope;
+    try {
+        envelope = JSON.parse(bodyText || "{}");
+    } catch (_) {
+        return { ok: false, status: response.status, message: "上传响应不是合法 JSON" };
+    }
+    const code = Number(envelope?.code ?? envelope?.env?.code ?? 0);
+    const message = String(envelope?.message ?? envelope?.env?.message ?? "");
+    const data = envelope?.data && typeof envelope.data === "object" ? envelope.data : {};
+    if (code !== 0) return { ok: false, status: response.status, code, message: message || "上传失败" };
+    const uploadedName = String(data.fileName || data.file_name || data.path || data.filePath || data.file_path || "").trim();
+    if (!uploadedName) return { ok: false, status: response.status, message: "上传成功但未返回 fileName" };
+    const downloadUrl = extractDownloadUrlFromData(data) || undefined;
+    return {
+        ok: true,
+        status: response.status,
+        fileName: uploadedName,
+        downloadUrl,
+        type: typeof data.type === "string" ? String(data.type) : undefined,
+        size: data.size != null ? String(data.size) : undefined,
+    };
+}
+
+async function wfArtAssistantPostRunningHubBinaryUpload({ uploadUrl, apiKey, bytes, mimeType, fileName, timeoutMs }) {
+    const formData = new FormData();
+    formData.append("file", new Blob([bytes], { type: mimeType }), fileName);
+    const { controller, timeoutId } = wfArtAssistantFetchController(timeoutMs);
+    try {
+        const response = await fetch(uploadUrl, {
+            method: "POST",
+            body: formData,
+            headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": PLUGIN_HTTP_USER_AGENT_RH },
+            ...(controller ? { signal: controller.signal } : {}),
+        });
+        return wfArtAssistantParseUploadBinaryResponse(response);
+    } catch (error) {
+        return wfArtAssistantUploadFetchError(error, timeoutMs);
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+    }
+}
+
 function wfArtAssistantAppendPlainFormFields(formData, fields) {
     for (const [key, value] of Object.entries(fields || {})) {
         if (value != null) formData.append(key, String(value));
@@ -1808,6 +1887,27 @@ export function setupBridge(webviewEl, onReady) {
                     break;
                 case "edgePush.normalPush":
                     result = await edgePushNormalHost.push(args[0]);
+                    break;
+                case "textLayer.status":
+                    result = await textLayerHost.status();
+                    break;
+                case "textLayer.recognize":
+                    result = await textLayerHost.recognize(args[0]);
+                    break;
+                case "textLayer.swapFont":
+                    result = await textLayerHost.swapFont();
+                    break;
+                case "textLayer.startEngine":
+                    result = await textLayerHost.startEngine();
+                    break;
+                case "textLayer.stopEngine":
+                    result = await textLayerHost.stopEngine();
+                    break;
+                case "textLayer.installEngine":
+                    result = await textLayerHost.installEngine();
+                    break;
+                case "textLayer.openFolder":
+                    result = await textLayerHost.openEngineFolder();
                     break;
                 case "retouch.inspect":
                     result = await retouchHost.inspect();
@@ -2503,6 +2603,88 @@ export function setupBridge(webviewEl, onReady) {
                     } catch (e) {
                         result = { ok: false, message: e?.message || String(e) };
                     }
+                    break;
+                }
+                /** RunningHub：宿主执行云端应用并回传进度 */
+                case "runninghub.runAiApp": {
+                    const [payload = {}] = args;
+                    result = await wfArtAssistantRunAiAppBridgeJob(payload, id, sendToWebview);
+                    break;
+                }
+                case "runninghub.runAiAppCancel": {
+                    const [reqId] = args;
+                    result = wfArtAssistantCancelAiAppBridgeJob(reqId);
+                    break;
+                }
+                case "runninghub.http": {
+                    const [cmd = {}] = args;
+                    const op = cmd.op;
+                    const timeoutMs = cmd.timeoutMs;
+                    const apiKey = cmd.apiKey;
+                    try {
+                        if (op === "postJsonResult") {
+                            result = await rhHostHttp.rhPostJsonResultHost(cmd.url, cmd.body, apiKey, { timeoutMs });
+                        } else if (op === "getJsonResult") {
+                            result = await rhHostHttp.rhGetJsonResultHost(cmd.url, apiKey, { timeoutMs });
+                        } else if (op === "postJson") {
+                            result = await rhHostHttp.rhPostJsonHost(cmd.url, cmd.body, apiKey, { timeoutMs });
+                        } else if (op === "postJsonBearerOnly") {
+                            result = await rhHostHttp.rhPostJsonBearerOnlyHost(cmd.url, cmd.body, apiKey, { timeoutMs });
+                        } else {
+                            error = { message: "未知的 runninghub.http.op" };
+                        }
+                    } catch (e) {
+                        error = {
+                            message: e?.message || String(e),
+                            code: e?.code,
+                            status: e?.status,
+                            rawBody: e?.rawBody,
+                            originalMessage: e?.originalMessage,
+                        };
+                    }
+                    break;
+                }
+                case "runninghub.uploadBinary": {
+                    const [payload = {}] = args;
+                    const baseUrl = String(payload.baseUrl || "").trim().replace(/\/$/, "");
+                    const apiKey = String(payload.apiKey || "").trim();
+                    const uploadSessionId = payload.uploadSessionId != null ? String(payload.uploadSessionId).trim() : "";
+                    const fileBase64 = String(payload.fileBase64 || "");
+                    const fileName = String(payload.fileName || "image.png");
+                    const mimeType = String(payload.mimeType || "image/png");
+                    const timeoutRaw = Number(payload.timeoutMs);
+                    const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? Math.max(1000, timeoutRaw) : 600000;
+                    if (!baseUrl || !apiKey || (!fileBase64 && !uploadSessionId)) {
+                        error = { message: "runninghub.uploadBinary parameters incomplete" };
+                        break;
+                    }
+                    /** OpenAPI v2: multipart file field with Bearer auth; returns data.download_url. */
+                    const uploadUrl = baseUrl + RH_PATH.UPLOAD_BINARY;
+                    let bytes;
+                    let effMime = mimeType;
+                    if (uploadSessionId) {
+                        const taken = peekUploadSession(uploadSessionId);
+                        if (!taken) {
+                            error = { message: "RH uploadSession 无效或已过期" };
+                            break;
+                        }
+                        bytes = taken.bytes;
+                        effMime = taken.mimeType || mimeType;
+                    } else {
+                        bytes = wfArtAssistantBytesFromBase64Payload(fileBase64);
+                    }
+                    if (!bytes?.length) {
+                        error = { message: "上传图像数据为空" };
+                        break;
+                    }
+                    result = await wfArtAssistantPostRunningHubBinaryUpload({
+                        uploadUrl,
+                        apiKey,
+                        bytes,
+                        mimeType: effMime,
+                        fileName,
+                        timeoutMs,
+                    });
                     break;
                 }
                 case "network.downloadAndSave": {

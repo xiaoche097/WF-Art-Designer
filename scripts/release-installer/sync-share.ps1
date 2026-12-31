@@ -57,6 +57,11 @@ GitHub：https://github.com/xiaoche097/WF-Art-Designer/releases/tag/v$Version
 
 安装包 SHA256：$sha
 "@
+# 版本目录里若有「更新说明.txt」，一并追加到最新版说明，避免每次改脚本
+$extra = Join-Path $source '更新说明.txt'
+if (Test-Path -LiteralPath $extra) {
+    $note = $note.TrimEnd() + "`r`n`r`n" + (Get-Content -LiteralPath $extra -Raw).Trim()
+}
 Set-Content -LiteralPath (Join-Path $ShareDir "最新版-$Version.txt") -Value $note -Encoding utf8
 
 "已同步到：$target"

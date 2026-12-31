@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { invoke } from "../bridge/uxpBridge.js";
 import { storage } from "../bridge/uxpShim.js";
-import { A_PLUS, cropAPlusRegion, detectAPlusCrops } from "./aPlusCrop.js";
+import { A_PLUS, annotateCropBlankRatios, cropAPlusRegion, detectAPlusCrops } from "./aPlusCrop.js";
 
 async function decodeImage(url) {
     const image = new Image();
@@ -28,7 +28,7 @@ async function analyzeSource({ pixels, ...source }) {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     await paintPixels(ctx, pixels, canvas.width / width, canvas.height / height);
     const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const plans = detectAPlusCrops(frame, width, height);
+    const plans = annotateCropBlankRatios(frame, width, height, detectAPlusCrops(frame, width, height));
     return { ...source, preview: canvas.toDataURL("image/png"), plans };
 }
 
@@ -57,8 +57,11 @@ export function APlusCrop({ connected }) {
     const [draft, setDraft] = useState({ x: 0, y: 0 });
     const [status, setStatus] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [skipBlank, setSkipBlank] = useState(true);
     const target = A_PLUS[mode];
-    const crops = manual[mode] ?? source?.plans[mode] ?? [];
+    const rawCrops = manual[mode] ?? source?.plans[mode] ?? [];
+    const crops = skipBlank ? rawCrops.filter(crop => crop.exact || (crop.blank ?? 0) < .88) : rawCrops;
+    const skippedBlank = rawCrops.length - crops.length;
 
     async function loadSource() {
         setBusy(true);
@@ -108,12 +111,12 @@ export function APlusCrop({ connected }) {
             const parent = await storage.localFileSystem.getFolder();
             if (!parent) return;
             const existing = new Set((await parent.getEntries()).map(item => item.name.toLowerCase()));
-            const base = source.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 96) || "A+";
-            const folderStem = `${base}_${target.title}`;
+            const folderStem = target.suffix;
             let folderName = folderStem;
             for (let suffix = 2; existing.has(folderName.toLowerCase()); suffix++) folderName = `${folderStem} (${suffix})`;
-            for (const [index, rect] of crops.entries()) {
-                const name = `${base}_${target.suffix}_${String(index + 1).padStart(2, "0")}.jpg`;
+            for (let index = 0; index < crops.length; index++) {
+                const rect = crops[index];
+                const name = `${target.suffix}-${index + 1}.jpg`;
                 const bytes = await (await encodeCrop(source, rect, mode)).arrayBuffer();
                 if (!folder) folder = await parent.createFolder(folderName);
                 const file = await folder.createFile(name);
@@ -142,7 +145,11 @@ export function APlusCrop({ connected }) {
                 </button>)}
             </div>}
             {source && target && <>
-                <p>{crops.length} 张</p>
+                <p>{crops.length} 张{skippedBlank > 0 ? ` · 已跳过 ${skippedBlank} 张空白图` : ""}{crops.some(crop => crop.exact) ? " · 按文档尺寸等分" : ""}</p>
+                <label className="wfa-aplus-blank">
+                    <input type="checkbox" checked={skipBlank} onChange={event => setSkipBlank(event.target.checked)} />
+                    跳过整张纯白/纯背景的空图
+                </label>
                 <div className="wfa-aplus-scroll">
                     <div className="wfa-aplus-preview">
                         <img src={source.preview} alt="带裁切框的原图预览" />
@@ -165,7 +172,12 @@ export function APlusCrop({ connected }) {
                     </div>
                     <div className="wfa-aplus-row">
                         <button type="button" onClick={addCrop} disabled={source.width < target.width || source.height < target.height}>添加裁切框</button>
-                        <button type="button" onClick={() => setCrops([...source.plans[mode]])}>恢复自动裁切</button>
+                        <button type="button" onClick={() => {
+                            const next = { ...manual };
+                            delete next[mode];
+                            setManual(next);
+                            setStatus(null);
+                        }}>恢复自动裁切</button>
                     </div>
                 </details>
                 <button type="button" className="wfa-aplus-save" disabled={!crops.length} onClick={saveCrops}>
