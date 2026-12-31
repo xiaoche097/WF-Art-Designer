@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { A_PLUS, cropAPlusRegion, detectAPlusCrops } from "./aPlusCrop.js";
+import { A_PLUS, annotateCropBlankRatios, cropAPlusRegion, cropBlankRatio, detectAPlusCrops } from "./aPlusCrop.js";
 
 function image(width, height, boxes) {
     const data = new Uint8ClampedArray(width * height * 4).fill(255);
@@ -27,12 +27,22 @@ test("continuous A+ designs split at full-size tile boundaries and retain @2x cr
     assert.deepEqual(cropAPlusRegion({ x: 0, y: 0, width: 599, height: 450 }, A_PLUS.sj), []);
 });
 
-test("mixed A+ plans detect stacked and side-by-side PC and mobile panels", () => {
-    const pc = [{ x: 0, y: 0, width: 1464, height: 600 }];
+test("mixed A+ plans detect stacked and side-by-side PC and mobile panels", () => {    const pc = [{ x: 0, y: 0, width: 1464, height: 600 }];
     for (const [width, height, x, y] of [[1464, 1200, 432, 660], [2124, 600, 1524, 0]]) {
         const sj = [{ x, y, width: 600, height: 450 }];
         assert.deepEqual(detectAPlusCrops(image(width, height, [...pc, ...sj]), width, height), { pc, sj });
     }
+});
+
+test("blank crop ratios mark empty tiles so the panel can skip them", () => {
+    const source = image(1464, 1200, [{ x: 0, y: 600, width: 1464, height: 600 }]);
+    const blankTile = { x: 0, y: 0, width: 1464, height: 600 };
+    const filledTile = { x: 0, y: 600, width: 1464, height: 600 };
+    assert.equal(cropBlankRatio(source, blankTile, 1464, 1200), 1);
+    assert.ok(cropBlankRatio(source, filledTile, 1464, 1200) < .1);
+    const plans = annotateCropBlankRatios(source, 1464, 1200, { pc: [blankTile, filledTile], sj: [] });
+    assert.deepEqual(plans.pc.map(crop => crop.blank), [1, 0]);
+    assert.deepEqual(plans.sj, []);
 });
 
 const jsx = readFileSync(new URL("../../plugin/ps-scripts/rename-from-list.jsx", import.meta.url), "utf8")

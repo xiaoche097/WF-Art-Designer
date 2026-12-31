@@ -1,7 +1,46 @@
 export const A_PLUS = Object.freeze({
     pc: { title: "A+裁图-PC", width: 1464, height: 600, suffix: "PC" },
-    sj: { title: "A+裁图-SJ", width: 600, height: 450, suffix: "MOBILE" },
+    sj: { title: "A+裁图-SJ", width: 600, height: 450, suffix: "SJ" },
 });
+
+/** 单张裁切框的纯白/纯背景占比，用来剔掉「整张都是空白」的空图 */
+export function cropBlankRatio(frame, crop, sourceWidth, sourceHeight, bgColor = [255, 255, 255], tolerance = 12) {
+    const sx = frame.width / sourceWidth;
+    const sy = frame.height / sourceHeight;
+    const x0 = Math.max(0, Math.floor(crop.x * sx));
+    const y0 = Math.max(0, Math.floor(crop.y * sy));
+    const x1 = Math.min(frame.width, Math.ceil((crop.x + crop.width) * sx));
+    const y1 = Math.min(frame.height, Math.ceil((crop.y + crop.height) * sy));
+    if (x1 <= x0 || y1 <= y0) return 0;
+    let blank = 0;
+    let total = 0;
+    for (let y = y0; y < y1; y += 2) {
+        for (let x = x0; x < x1; x += 2) {
+            total += 1;
+            const offset = (y * frame.width + x) * 4;
+            const alpha = frame.data[offset + 3] / 255;
+            let isBlank = true;
+            for (let c = 0; c < 3; c++) {
+                const value = frame.data[offset + c] * alpha + 255 * (1 - alpha);
+                if (Math.abs(value - bgColor[c]) > tolerance) { isBlank = false; break; }
+            }
+            if (isBlank) blank += 1;
+        }
+    }
+    return total ? blank / total : 0;
+}
+
+/** 给每个裁切框标上空白占比（0–1），供界面决定是否跳过 */
+export function annotateCropBlankRatios(frame, sourceWidth, sourceHeight, plans) {
+    const out = {};
+    for (const [mode, crops] of Object.entries(plans || {})) {
+        out[mode] = (crops || []).map((crop) => ({
+            ...crop,
+            blank: cropBlankRatio(frame, crop, sourceWidth, sourceHeight),
+        }));
+    }
+    return out;
+}
 
 function runs(flags, wanted) {
     const result = [];
